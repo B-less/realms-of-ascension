@@ -7,6 +7,7 @@ local PathfindingService = game:GetService("PathfindingService")
 local Config = require(ReplicatedStorage:WaitForChild("GameConfig"))
 local PDS = require(script.Parent:WaitForChild("PlayerDataService"))
 local BossKit = require(script.Parent:WaitForChild("BossKit"))
+local EnemyVisualForge=require(game.ServerStorage:WaitForChild("AscensionEnemyVisualForgeV1"))
 local Defense = require(script.Parent:WaitForChild("DefenseService"))
 
 local enemiesFolder = Workspace:FindFirstChild("Enemies")
@@ -550,6 +551,8 @@ function spawnEnemy(enemyType, groundPos, force)
 	end
 
 	local model, root, humanoid = buildEnemy(enemyType, def, groundPos)
+	local visualOK,visualErr=pcall(EnemyVisualForge.Upgrade,model)
+	if not visualOK then warn("[EnemyVisualForge]",visualErr) end
 	model.Parent = enemiesFolder
 	applyElite(model, humanoid, def)
 	root:SetNetworkOwner(nil)

@@ -405,3 +405,9 @@ Owner-approved scope: stages 1â€“35. Approval of scope is not approval to p
 ## 2026-11-27 — COMBAT EVOLUTION V4 — Team Create SAVE V239
 - Added CombatRulesV4, 19 guarded CombatService patches, original backup; combo weapon/respawn isolation, finite vector validation, ranged line vertical and wall limits, buff lifetime and status duration improvements, server skill diagnostics.
 - All 13 protected rule assertions passed. Existing services loaded. Live skill/player mastery acceptance blocked by PDS.Get=nil in protected Play; investigate data initialization next. NoSave cleared after stopping Play. Saved Team Create 239, NOT published. Report: COMBAT_EVOLUTION_V4_V239.md.
+
+
+## 2026-11-27 — Sprint run 1: remaining regular enemy visual designs — Team Create V244
+- Added ServerStorage.AscensionEnemyVisualForgeV1 and targeted EnemyService hook for 15 configured regular enemy types. Original Slime received 8 welded visual parts. Preserved all 19 friendly NPC designs, five boss designs, AdminFlightController, combat, hitboxes and rewards.
+- Protected runtime spawn test PASS 15/15 via existing SpawnEnemyFn: every type produced noncolliding, nonquerying, nontouching, massless welded accessories. Stopped Play; Edit verified 19 existing designs, Slime details and backup EnemyService_PreVisualForgeSprint_20261127; NoSave restored nil. Team Create save confirmed V244, not published.
+- Remaining: visual screenshots, animation/low-end mobile performance, normal enemy encounter balance and all unaccepted roadmap stages. Continue with genuine gameplay expansions, not duplicate cosmetic systems. GitHub source snapshot updated with these two changed scripts; the original manifest remains the baseline runtime export, not a full place image.
