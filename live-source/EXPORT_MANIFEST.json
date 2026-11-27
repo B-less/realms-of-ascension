@@ -1,0 +1,574 @@
+{
+  "place": 95987416412462,
+  "version": 0,
+  "mode": "Server runtime read-only snapshot",
+  "exported": [
+    {
+      "path": "ReplicatedStorage.EvolutionConfig",
+      "class": "ModuleScript",
+      "bytes": 1327,
+      "file": "live-source/ReplicatedStorage/EvolutionConfig.lua"
+    },
+    {
+      "path": "ReplicatedStorage.GameConfig",
+      "class": "ModuleScript",
+      "bytes": 29287,
+      "file": "live-source/ReplicatedStorage/GameConfig.lua"
+    },
+    {
+      "path": "ReplicatedStorage.GamepassConfig",
+      "class": "ModuleScript",
+      "bytes": 4050,
+      "file": "live-source/ReplicatedStorage/GamepassConfig.lua"
+    },
+    {
+      "path": "ReplicatedStorage.SwordVisuals",
+      "class": "ModuleScript",
+      "bytes": 18354,
+      "file": "live-source/ReplicatedStorage/SwordVisuals.lua"
+    },
+    {
+      "path": "ReplicatedStorage.UITheme",
+      "class": "ModuleScript",
+      "bytes": 9482,
+      "file": "live-source/ReplicatedStorage/UITheme.lua"
+    },
+    {
+      "path": "ReplicatedStorage.WeaponMasteryRules",
+      "class": "ModuleScript",
+      "bytes": 1045,
+      "file": "live-source/ReplicatedStorage/WeaponMasteryRules.lua"
+    },
+    {
+      "path": "ServerScriptService.AdminFlightService",
+      "class": "ModuleScript",
+      "bytes": 4554,
+      "file": "live-source/ServerScriptService/AdminFlightService.lua"
+    },
+    {
+      "path": "ServerScriptService.AdminService",
+      "class": "Script",
+      "bytes": 25850,
+      "file": "live-source/ServerScriptService/AdminService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AdvancedPhysicsService",
+      "class": "Script",
+      "bytes": 3065,
+      "file": "live-source/ServerScriptService/AdvancedPhysicsService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AdventureJournalService",
+      "class": "Script",
+      "bytes": 25994,
+      "file": "live-source/ServerScriptService/AdventureJournalService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AscensionBossPresentationV3",
+      "class": "Script",
+      "bytes": 7251,
+      "file": "live-source/ServerScriptService/AscensionBossPresentationV3.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AscensionEmoteService",
+      "class": "Script",
+      "bytes": 2692,
+      "file": "live-source/ServerScriptService/AscensionEmoteService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AscensionExpansionService",
+      "class": "Script",
+      "bytes": 16561,
+      "file": "live-source/ServerScriptService/AscensionExpansionService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.AscensionNPCVisualForgeService",
+      "class": "Script",
+      "bytes": 1422,
+      "file": "live-source/ServerScriptService/AscensionNPCVisualForgeService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.BossKit",
+      "class": "ModuleScript",
+      "bytes": 36896,
+      "file": "live-source/ServerScriptService/BossKit.lua"
+    },
+    {
+      "path": "ServerScriptService.CharacterRefinementService",
+      "class": "Script",
+      "bytes": 2994,
+      "file": "live-source/ServerScriptService/CharacterRefinementService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.CombatRulesV4",
+      "class": "ModuleScript",
+      "bytes": 535,
+      "file": "live-source/ServerScriptService/CombatRulesV4.lua"
+    },
+    {
+      "path": "ServerScriptService.CombatService",
+      "class": "Script",
+      "bytes": 28721,
+      "file": "live-source/ServerScriptService/CombatService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.CosmeticService",
+      "class": "Script",
+      "bytes": 8885,
+      "file": "live-source/ServerScriptService/CosmeticService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.DefenseController",
+      "class": "Script",
+      "bytes": 82,
+      "file": "live-source/ServerScriptService/DefenseController.server.lua"
+    },
+    {
+      "path": "ServerScriptService.DefenseService",
+      "class": "ModuleScript",
+      "bytes": 4898,
+      "file": "live-source/ServerScriptService/DefenseService.lua"
+    },
+    {
+      "path": "ServerScriptService.DungeonService",
+      "class": "Script",
+      "bytes": 24154,
+      "file": "live-source/ServerScriptService/DungeonService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.EnemyService",
+      "class": "Script",
+      "bytes": 31250,
+      "file": "live-source/ServerScriptService/EnemyService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.Full3DInteractionService",
+      "class": "Script",
+      "bytes": 1694,
+      "file": "live-source/ServerScriptService/Full3DInteractionService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.GamepassService",
+      "class": "Script",
+      "bytes": 7787,
+      "file": "live-source/ServerScriptService/GamepassService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.GrandAscensionGameplayService",
+      "class": "Script",
+      "bytes": 3620,
+      "file": "live-source/ServerScriptService/GrandAscensionGameplayService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.GrandPortalGuideService",
+      "class": "Script",
+      "bytes": 2605,
+      "file": "live-source/ServerScriptService/GrandPortalGuideService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.GuildService",
+      "class": "Script",
+      "bytes": 13948,
+      "file": "live-source/ServerScriptService/GuildService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.MapCollisionService",
+      "class": "Script",
+      "bytes": 2059,
+      "file": "live-source/ServerScriptService/MapCollisionService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.MapDetail",
+      "class": "Script",
+      "bytes": 20602,
+      "file": "live-source/ServerScriptService/MapDetail.server.lua"
+    },
+    {
+      "path": "ServerScriptService.NPCService",
+      "class": "Script",
+      "bytes": 13769,
+      "file": "live-source/ServerScriptService/NPCService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.NPCStyler",
+      "class": "Script",
+      "bytes": 25583,
+      "file": "live-source/ServerScriptService/NPCStyler.server.lua"
+    },
+    {
+      "path": "ServerScriptService.PartyService",
+      "class": "Script",
+      "bytes": 6376,
+      "file": "live-source/ServerScriptService/PartyService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.PetService",
+      "class": "Script",
+      "bytes": 19692,
+      "file": "live-source/ServerScriptService/PetService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.PlayerData",
+      "class": "Script",
+      "bytes": 1417,
+      "file": "live-source/ServerScriptService/PlayerData.server.lua"
+    },
+    {
+      "path": "ServerScriptService.PlayerDataService",
+      "class": "ModuleScript",
+      "bytes": 18458,
+      "file": "live-source/ServerScriptService/PlayerDataService.lua"
+    },
+    {
+      "path": "ServerScriptService.PortalService",
+      "class": "Script",
+      "bytes": 2268,
+      "file": "live-source/ServerScriptService/PortalService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.RealmAtmosphereService",
+      "class": "Script",
+      "bytes": 2676,
+      "file": "live-source/ServerScriptService/RealmAtmosphereService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.RealmHazardService",
+      "class": "Script",
+      "bytes": 3690,
+      "file": "live-source/ServerScriptService/RealmHazardService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.RealmShrineService",
+      "class": "Script",
+      "bytes": 6222,
+      "file": "live-source/ServerScriptService/RealmShrineService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.RealmSpawnService",
+      "class": "Script",
+      "bytes": 4759,
+      "file": "live-source/ServerScriptService/RealmSpawnService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.ReleaseHealthService",
+      "class": "Script",
+      "bytes": 6028,
+      "file": "live-source/ServerScriptService/ReleaseHealthService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.RoleEvolutionService",
+      "class": "Script",
+      "bytes": 4515,
+      "file": "live-source/ServerScriptService/RoleEvolutionService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.SecurityService",
+      "class": "ModuleScript",
+      "bytes": 2791,
+      "file": "live-source/ServerScriptService/SecurityService.lua"
+    },
+    {
+      "path": "ServerScriptService.ShopService",
+      "class": "Script",
+      "bytes": 5909,
+      "file": "live-source/ServerScriptService/ShopService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.SprintStaminaService",
+      "class": "Script",
+      "bytes": 4191,
+      "file": "live-source/ServerScriptService/SprintStaminaService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.StyleService",
+      "class": "Script",
+      "bytes": 5481,
+      "file": "live-source/ServerScriptService/StyleService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.TradeService",
+      "class": "Script",
+      "bytes": 13951,
+      "file": "live-source/ServerScriptService/TradeService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.TreasureHuntService",
+      "class": "Script",
+      "bytes": 8097,
+      "file": "live-source/ServerScriptService/TreasureHuntService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.WeaponMasteryService",
+      "class": "Script",
+      "bytes": 2758,
+      "file": "live-source/ServerScriptService/WeaponMasteryService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.WeaponService",
+      "class": "Script",
+      "bytes": 10321,
+      "file": "live-source/ServerScriptService/WeaponService.server.lua"
+    },
+    {
+      "path": "ServerScriptService.WorldEventService",
+      "class": "Script",
+      "bytes": 8570,
+      "file": "live-source/ServerScriptService/WorldEventService.server.lua"
+    },
+    {
+      "path": "ServerStorage.AscensionFull3DBuilder",
+      "class": "ModuleScript",
+      "bytes": 17315,
+      "file": "live-source/ServerStorage/AscensionFull3DBuilder.lua"
+    },
+    {
+      "path": "ServerStorage.AscensionGuideVisualForgeV2",
+      "class": "ModuleScript",
+      "bytes": 3982,
+      "file": "live-source/ServerStorage/AscensionGuideVisualForgeV2.lua"
+    },
+    {
+      "path": "ServerStorage.AscensionNPCVisualForgeV2",
+      "class": "ModuleScript",
+      "bytes": 7642,
+      "file": "live-source/ServerStorage/AscensionNPCVisualForgeV2.lua"
+    },
+    {
+      "path": "ServerStorage.AscensionVillageReferenceBuilder",
+      "class": "ModuleScript",
+      "bytes": 20366,
+      "file": "live-source/ServerStorage/AscensionVillageReferenceBuilder.lua"
+    },
+    {
+      "path": "ServerStorage.GrandAscensionV2Builder",
+      "class": "ModuleScript",
+      "bytes": 20142,
+      "file": "live-source/ServerStorage/GrandAscensionV2Builder.lua"
+    },
+    {
+      "path": "ServerStorage.GrandPortalGuideBuilder",
+      "class": "ModuleScript",
+      "bytes": 5854,
+      "file": "live-source/ServerStorage/GrandPortalGuideBuilder.lua"
+    },
+    {
+      "path": "ServerStorage.MapBuilder",
+      "class": "ModuleScript",
+      "bytes": 16796,
+      "file": "live-source/ServerStorage/MapBuilder.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AdminFlightController",
+      "class": "LocalScript",
+      "bytes": 2449,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AdminFlightController.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AdminGodPowers",
+      "class": "LocalScript",
+      "bytes": 6573,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AdminGodPowers.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AdvancedImpactFX",
+      "class": "LocalScript",
+      "bytes": 1989,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AdvancedImpactFX.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AdventureJournalUI",
+      "class": "LocalScript",
+      "bytes": 17838,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AdventureJournalUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.ArsenalGalleryUI",
+      "class": "LocalScript",
+      "bytes": 10848,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/ArsenalGalleryUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionBossTelegraphsV3",
+      "class": "LocalScript",
+      "bytes": 4947,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionBossTelegraphsV3.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionCodexUI",
+      "class": "LocalScript",
+      "bytes": 19157,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionCodexUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionCombatMotionV3",
+      "class": "LocalScript",
+      "bytes": 5684,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionCombatMotionV3.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionCombatUI",
+      "class": "LocalScript",
+      "bytes": 5232,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionCombatUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionEmoteUI",
+      "class": "LocalScript",
+      "bytes": 2373,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionEmoteUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionFloatingVillageVisuals",
+      "class": "LocalScript",
+      "bytes": 2727,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionFloatingVillageVisuals.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionPerformance",
+      "class": "LocalScript",
+      "bytes": 3344,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionPerformance.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionResponsiveUI",
+      "class": "LocalScript",
+      "bytes": 11068,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionResponsiveUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AscensionSkillCinematicsV2",
+      "class": "LocalScript",
+      "bytes": 7909,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AscensionSkillCinematicsV2.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.AudioDirector",
+      "class": "LocalScript",
+      "bytes": 5545,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/AudioDirector.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.ClientMain",
+      "class": "LocalScript",
+      "bytes": 185926,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/ClientMain.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.DefenseUI",
+      "class": "LocalScript",
+      "bytes": 4506,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/DefenseUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.ElementalSwordFX",
+      "class": "LocalScript",
+      "bytes": 17415,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/ElementalSwordFX.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.EnemyMotionController",
+      "class": "LocalScript",
+      "bytes": 3997,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/EnemyMotionController.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.EvolutionUI",
+      "class": "LocalScript",
+      "bytes": 4387,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/EvolutionUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.Full3DArtifactMotion",
+      "class": "LocalScript",
+      "bytes": 3400,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/Full3DArtifactMotion.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.Full3DImmersiveView",
+      "class": "LocalScript",
+      "bytes": 2902,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/Full3DImmersiveView.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.GamepassUI",
+      "class": "LocalScript",
+      "bytes": 11934,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/GamepassUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.GrandAscensionVisualController",
+      "class": "LocalScript",
+      "bytes": 2429,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/GrandAscensionVisualController.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.GrandPortalGuideNavigation",
+      "class": "LocalScript",
+      "bytes": 4483,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/GrandPortalGuideNavigation.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.GuildUI",
+      "class": "LocalScript",
+      "bytes": 7310,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/GuildUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.LivingWeaponFX",
+      "class": "LocalScript",
+      "bytes": 17639,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/LivingWeaponFX.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.MovementRealism",
+      "class": "LocalScript",
+      "bytes": 1710,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/MovementRealism.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.NPCLife",
+      "class": "LocalScript",
+      "bytes": 12309,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/NPCLife.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.PartyUI",
+      "class": "LocalScript",
+      "bytes": 6939,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/PartyUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.RealmWeatherFX",
+      "class": "LocalScript",
+      "bytes": 5757,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/RealmWeatherFX.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.SprintStaminaUI",
+      "class": "LocalScript",
+      "bytes": 3331,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/SprintStaminaUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.StyleUI",
+      "class": "LocalScript",
+      "bytes": 5030,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/StyleUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.TradeUI",
+      "class": "LocalScript",
+      "bytes": 8609,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/TradeUI.client.lua"
+    },
+    {
+      "path": "StarterPlayer.StarterPlayerScripts.WorldEventUI",
+      "class": "LocalScript",
+      "bytes": 5270,
+      "file": "live-source/StarterPlayer/StarterPlayerScripts/WorldEventUI.client.lua"
+    }
+  ],
+  "missing": [],
+  "failures": [],
+  "notes": "Read-only server Play snapshot; no geometry, terrain, cloud assets, player data or Studio backup scripts; source may differ from latest saved Edit state."
+}
