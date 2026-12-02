@@ -1422,7 +1422,9 @@ Remotes.SkillFx.OnClientEvent:Connect(function(userId, kind, origin, finish, rad
 		shakeFor(userId, sk[1], sk[2], sk[3])
 	end
 
-	if kind == "Self" then
+	if player:GetAttribute("SkillFX3D") then
+		-- volumetric version is drawn by SkillFX3D
+	elseif kind == "Self" then
 		task.delay(0.15, function()
 			ring(origin, radius, color, 0.45)
 			task.delay(0.1, function()

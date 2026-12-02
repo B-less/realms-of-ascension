@@ -152,6 +152,7 @@ local function lightning(model,pos,color,quality)
  end
 end
 signal.OnClientEvent:Connect(function(userId,kind,origin,finish,radius,color,skillName)
+ if localPlayer:GetAttribute("SkillFX3D") then return end -- SkillFX3D draws the volumetric versions
  folder:SetAttribute("EventsReceived",(folder:GetAttribute("EventsReceived") or 0)+1)
  if typeof(origin)~="Vector3" or typeof(finish)~="Vector3" or
   typeof(color)~="Color3" or type(kind)~="string" or type(skillName)~="string" then return end
