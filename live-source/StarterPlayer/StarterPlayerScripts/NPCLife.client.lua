@@ -84,7 +84,47 @@ local FX = {
 	axe = function(m) emit(m, "AxeHead", 14) end,
 	orb = function(m) emit(m, "Orb", 34) end,
 	breath = function(m) emit(m, "BreathPoint", 8) end,
-	shot = function(m) emit(m, "Muzzle", 14) end,
+	shot = function(m)
+		emit(m, "Muzzle", 14)
+		local muzzle = m:FindFirstChild("Muzzle", true)
+		local root = m:FindFirstChild("HumanoidRootPart")
+		if not (muzzle and root) then return end
+		local origin = muzzle.Position
+		local dir = root.CFrame.LookVector
+		-- tracer: a hot streak that leaves the muzzle at bullet speed and fades
+		local tr = Instance.new("Part")
+		tr.Name = "Tracer"
+		tr.Anchored = true
+		tr.CanCollide, tr.CanQuery, tr.CanTouch, tr.CastShadow = false, false, false, false
+		tr.Material = Enum.Material.Neon
+		tr.Color = Color3.fromRGB(255, 220, 140)
+		tr.Size = Vector3.new(0.07, 0.07, 5)
+		tr.Parent = workspace
+		task.spawn(function()
+			local t0, life = os.clock(), 0.16
+			while os.clock() - t0 < life and tr.Parent do
+				local a = (os.clock() - t0) / life
+				local head = origin + dir * (a * 70)
+				tr.CFrame = CFrame.lookAt(head - dir * 2.5, head)
+				tr.Transparency = a * a
+				RunService.RenderStepped:Wait()
+			end
+			tr:Destroy()
+		end)
+		-- spent casing: flicks out to the right, tumbles, bounces on the ground (client physics, featherweight)
+		local c = Instance.new("Part")
+		c.Name = "Casing"
+		c.Size = Vector3.new(0.12, 0.12, 0.34)
+		c.Material = Enum.Material.Metal
+		c.Color = Color3.fromRGB(212, 168, 70)
+		c.CanQuery, c.CanTouch = false, false
+		c.CustomPhysicalProperties = PhysicalProperties.new(0.05, 0.4, 0.5, 1, 1)
+		c.CFrame = CFrame.new(origin - dir * 0.6)
+		c.AssemblyLinearVelocity = root.CFrame.RightVector * 7 + Vector3.new(0, 6, 0) - dir * 1.5
+		c.AssemblyAngularVelocity = Vector3.new(14, 22, 9)
+		c.Parent = workspace
+		game:GetService("Debris"):AddItem(c, 2)
+	end,
 }
 
 -- ===== signature moves: { t = seconds to reach the pose, hold = seconds to stay, fx = effect at the start } =====

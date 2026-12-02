@@ -35,6 +35,9 @@ if player.Character then task.spawn(attach,player.Character) end
 player.CharacterAdded:Connect(attach)
 local function start(kind,variant,origin)
  if type(variant)~="string" then variant=tostring(variant or "")end
+ -- Bow shots are fully posed by ClientMain (draw/anchor/release) and drawn by PlayerBowFX; adding the melee
+ -- flick on top of that made the draw arm jerk.
+ if kind=="attack" and variant=="Ranged" then return end
  if origin and typeof(origin)=="Vector3" then
   local hrp=currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
   if hrp and (hrp.Position-origin).Magnitude>30 then return end

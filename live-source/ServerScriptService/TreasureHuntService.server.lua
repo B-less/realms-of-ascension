@@ -139,8 +139,31 @@ local function claim(player,slot)
  local text=("%s treasure: +%d gold"):format(rr.Name,gold)
  if #extras>0 then text..=" + "..table.concat(extras,", ") end
  PDS.Notify(player,text)
- local openCF=slot.lid.CFrame*CFrame.new(0,.8,.8)*CFrame.Angles(math.rad(-38),0,0)
- TweenService:Create(slot.lid,TweenInfo.new(.3,Enum.EasingStyle.Back,Enum.EasingDirection.Out),{CFrame=openCF}):Play()
+ -- the lid swings open on its back hinge (not a slide-and-tilt), overshoots, and settles with a bounce
+ local hinge=Vector3.new(0,-slot.lid.Size.Y/2,slot.lid.Size.Z/2)
+ local closedCF=slot.lid.CFrame
+ local function hingeCF(deg) return closedCF*CFrame.new(hinge)*CFrame.Angles(math.rad(-deg),0,0)*CFrame.new(-hinge) end
+ local swing=TweenService:Create(slot.lid,TweenInfo.new(.28,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{CFrame=hingeCF(122)})
+ swing.Completed:Connect(function()
+  if slot.lid.Parent then TweenService:Create(slot.lid,TweenInfo.new(.38,Enum.EasingStyle.Bounce,Enum.EasingDirection.Out),{CFrame=hingeCF(104)}):Play() end
+ end)
+ swing:Play()
+ -- reward burst: coins and glints thrown up out of the chest, falling under gravity
+ do
+  local emitHost=Instance.new("Part")
+  emitHost.Anchored=true;emitHost.CanCollide=false;emitHost.CanQuery=false;emitHost.CanTouch=false;emitHost.Transparency=1
+  emitHost.Size=Vector3.new(3,.2,2);emitHost.CFrame=closedCF*CFrame.new(0,-.2,0);emitHost.Parent=slot.model
+  local em=Instance.new("ParticleEmitter")
+  em.Texture="rbxasset://textures/particles/sparkles_main.dds"
+  em.Color=ColorSequence.new(Color3.fromRGB(255,224,110),Color3.fromRGB(255,170,40))
+  em.LightEmission=.9;em.Lifetime=NumberRange.new(.7,1.2);em.Speed=NumberRange.new(14,26)
+  em.SpreadAngle=Vector2.new(32,32);em.EmissionDirection=Enum.NormalId.Top
+  em.Acceleration=Vector3.new(0,-48,0);em.Rate=0;em.RotSpeed=NumberRange.new(-260,260)
+  em.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,.6),NumberSequenceKeypoint.new(1,0)})
+  em.Parent=emitHost
+  task.delay(.18,function() em:Emit(28) end)
+  game:GetService("Debris"):AddItem(emitHost,2)
+ end
  task.delay(1.1,function() if slot.model.Parent then setVisual(slot,false) end end)
  local respawn=rng:NextInteger(75,135)
  slot.model:SetAttribute("RespawnSeconds",respawn)

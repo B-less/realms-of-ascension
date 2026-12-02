@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
 local Workspace = game:GetService("Workspace")
+local CollectionService = game:GetService("CollectionService")
 local Defense = require(script.Parent:WaitForChild("DefenseService"))
 
 local Kit = {}
@@ -461,19 +462,19 @@ local function shoot(m, origin, dir, speed, range, dmgMult, color, size, pierce)
 	p.Color = color
 	p.Size = Vector3.new(size, size, size)
 	p.Position = origin
+	-- Clients animate the flight themselves from these numbers (smooth at any frame rate); the server only
+	-- keeps moving the part for hit detection.
+	p:SetAttribute("PJ_Origin", origin)
+	p:SetAttribute("PJ_Dir", dir)
+	p:SetAttribute("PJ_Speed", speed)
+	p:SetAttribute("PJ_Range", range)
+	p:SetAttribute("PJ_T0", Workspace:GetServerTimeNow())
+	CollectionService:AddTag(p, "BossProjectile")
 	p.Parent = fxFolder
 	local light = Instance.new("PointLight")
 	light.Color = color
 	light.Range = 10
 	light.Parent = p
-	local trail = Instance.new("ParticleEmitter")
-	trail.Color = ColorSequence.new(color)
-	trail.Rate = 40
-	trail.Lifetime = NumberRange.new(0.3, 0.5)
-	trail.Speed = NumberRange.new(0)
-	trail.LightEmission = 1
-	trail.Size = NumberSequence.new(size * 0.7, 0)
-	trail.Parent = p
 	task.spawn(function()
 		local traveled, hit = 0, {}
 		while traveled < range and p.Parent and alive(m) do
@@ -604,19 +605,30 @@ local function breath(m, range, halfAngle, pulses, gap, dmgMult, color)
 	if emitter then emitter.Enabled = false end
 end
 
+local LEAP_HEIGHT = 22
 local function leap(m, dest, dur)
 	local root = m.st.root
 	local start = root.CFrame
 	local h = dest + Vector3.new(0, m.st.def.Scale * 2 + 0.2, 0)
 	local goal = CFrame.lookAt(h, h + start.LookVector)
 	root.Anchored = true
+	-- clients draw the arc themselves from these numbers (smooth); same formula as the server loop below
+	root:SetAttribute("LeapFrom", start.Position)
+	root:SetAttribute("LeapTo", goal.Position)
+	root:SetAttribute("LeapLook", start.LookVector)
+	root:SetAttribute("LeapDur", dur)
+	root:SetAttribute("LeapHeight", LEAP_HEIGHT)
+	root:SetAttribute("LeapT0", Workspace:GetServerTimeNow())
+	CollectionService:AddTag(root, "BossLeaper")
 	local t0 = os.clock()
 	while os.clock() - t0 < dur and alive(m) do
 		local a = (os.clock() - t0) / dur
-		local pos = start.Position:Lerp(goal.Position, a) + Vector3.new(0, math.sin(a * math.pi) * 22, 0)
+		-- ballistic parabola: peak at the midpoint, constant horizontal speed
+		local pos = start.Position:Lerp(goal.Position, a) + Vector3.new(0, 4 * a * (1 - a) * LEAP_HEIGHT, 0)
 		root.CFrame = CFrame.lookAt(pos, pos + start.LookVector)
 		task.wait()
 	end
+	CollectionService:RemoveTag(root, "BossLeaper")
 	if root.Parent then
 		root.CFrame = goal
 		root.Anchored = false
@@ -634,6 +646,11 @@ local function meteor(m, pos, delay, radius, color, dmgMult)
 	rock.Color = color
 	rock.Size = Vector3.new(radius * 0.9, radius * 0.9, radius * 0.9)
 	rock.Position = pos + Vector3.new(0, 70, 0)
+	rock:SetAttribute("MT_From", pos + Vector3.new(0, 70, 0))
+	rock:SetAttribute("MT_To", pos + Vector3.new(0, 1, 0))
+	rock:SetAttribute("MT_Dur", delay)
+	rock:SetAttribute("MT_T0", Workspace:GetServerTimeNow())
+	CollectionService:AddTag(rock, "BossMeteor")
 	rock.Parent = fxFolder
 	local light = Instance.new("PointLight")
 	light.Color = color

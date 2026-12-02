@@ -139,11 +139,16 @@ local function makePart(name, size, color, shape)
 	return p
 end
 
-local function weld(a, b)
-	local w = Instance.new("WeldConstraint")
-	w.Part0 = a
-	w.Part1 = b
-	w.Parent = a
+-- Rigid joint: holds `b` exactly where it is relative to `a` (same result as a weld), but as a Motor6D so
+-- clients can lean, stagger and collapse the whole body visually. Name "Neck" lets the head track targets.
+local function weld(a, b, jointName)
+	local j = Instance.new("Motor6D")
+	j.Name = jointName or "Rigid"
+	j.Part0 = a
+	j.Part1 = b
+	j.C0 = a.CFrame:Inverse() * b.CFrame
+	j.C1 = CFrame.new()
+	j.Parent = a
 end
 
 local function addHealthBar(model, head, displayName, humanoid)
@@ -452,7 +457,7 @@ local function buildEnemy(enemyType, def, groundPos)
 
 	head.CanCollide = false
 	head.Massless = true
-	weld(root, head)
+	weld(root, head, "Neck")
 
 	-- Limbs are joined with Motor6Ds so clients can animate them (walk, attack, flinch)
 	local function limb(name, jointName, size, jointOffset, color)
