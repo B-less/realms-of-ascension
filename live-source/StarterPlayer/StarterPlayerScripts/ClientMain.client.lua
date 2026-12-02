@@ -1915,6 +1915,335 @@ RunSvc.RenderStepped:Connect(function(dt)
 end)
 
 
+-- ===== PLAYER LOCOMOTION v2 =====
+-- Replaces the fixed-cadence run cycle (which slid the feet and only existed for YOU with a weapon equipped)
+-- with one biomechanical model used for every R15 player, with or without a weapon:
+--   * gait phase advances with DISTANCE covered, so strides match ground speed at any speed (no foot skating)
+--   * walk -> run -> sprint is one continuous curve (stride length, hip/knee/elbow flexion, lean, bounce)
+--   * pelvis drops and rolls, torso counter-rotates against the pelvis, head stays level (stabilised)
+--   * lean into acceleration, lean back when braking, bank into turns, lean with the slope under you
+--   * idle: breathing, weight shift, relaxed asymmetric arms, head looks where the camera looks
+--   * air: lead-leg leap, arms up on the way up and spread on the way down, legs extend for the landing
+--   * landing: knees and hips absorb the impact (feet stay planted), depth scales with fall speed, then recover
+--   * a held weapon's stance is blended in so a sword arm stays ready while the other arm swings
+-- Returns true when it wrote the joints this frame (false = leave the joints to the default animator).
+local PL = {}
+do
+	local function newSp() return { x = 0, v = 0 } end
+	local function stepSp(s, target, k, c, dt)
+		s.v += (k * (target - s.x) - c * s.v) * dt
+		s.x += s.v * dt
+	end
+	local function sm(u)
+		u = math.clamp(u, 0, 1)
+		return u * u * (3 - 2 * u)
+	end
+	local function damp(rate, dt) return 1 - math.exp(-rate * dt) end
+	local function lerp(a, b, t) return a + (b - a) * t end
+	local TAU = math.pi * 2
+
+	local groundRay = RaycastParams.new()
+	groundRay.FilterType = Enum.RaycastFilterType.Exclude
+	groundRay.IgnoreWater = true
+	groundRay.RespectCanCollide = true
+
+	local KEYS = { "RT", "W", "N", "RS", "LS", "RE", "LE", "RW", "LW", "RH", "LH", "RK", "LK" }
+
+	local function state(j, seed)
+		local st = j.pl
+		if not st then
+			st = {
+				phase = 0, mw = 0, a = 0, air = 0, airT = 0, fallV = 0, wasAir = false, lead = 1,
+				fwd = 0, acc = 0, yawRate = 0, lastLook = nil, seed = seed % 10,
+				pitch = newSp(), roll = newSp(), crouch = newSp(), slope = newSp(),
+				lookYaw = newSp(), lookPitch = newSp(), strafe = newSp(), yawTw = newSp(),
+				pose = {},
+			}
+			for _, k in ipairs(KEYS) do st.pose[k] = { x = 0, y = 0, z = 0, dy = 0 } end
+			j.pl = st
+		end
+		return st
+	end
+
+	function PL.update(plr, char, j, dt, now, stance, hw)
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if not hum or not root or hum.Health <= 0 or hum.Sit then return false end
+		if char:GetAttribute("Mounted") or char:GetAttribute("Flying") then return false end
+		for _, k in ipairs(KEYS) do
+			if not j.m[k] then return false end
+		end
+		local hs = hum:GetState()
+		if hs == Enum.HumanoidStateType.Climbing or hs == Enum.HumanoidStateType.Swimming
+			or hs == Enum.HumanoidStateType.Ragdoll or hs == Enum.HumanoidStateType.FallingDown
+			or hs == Enum.HumanoidStateType.PlatformStanding or hs == Enum.HumanoidStateType.Seated then
+			return false
+		end
+		local isMe = plr == player
+		local cam = Workspace.CurrentCamera
+		if not isMe and cam and (cam.CFrame.Position - root.Position).Magnitude > 140 then return false end -- far away: default animator
+
+		dt = math.min(dt, 1 / 20)
+		local st = state(j, plr.UserId)
+		local t = now + st.seed
+
+		-- ===== measure =====
+		local vel = root.AssemblyLinearVelocity
+		local flat = Vector3.new(vel.X, 0, vel.Z)
+		local speed = flat.Magnitude
+		if speed < 0.5 then speed = 0 end
+		local look = root.CFrame.LookVector
+		local fwd = flat:Dot(look)
+		local lateral = flat:Dot(root.CFrame.RightVector)
+		st.acc += (((fwd - st.fwd) / dt) - st.acc) * damp(7, dt)
+		st.fwd = fwd
+		local lookFlat = Vector3.new(look.X, 0, look.Z)
+		if st.lastLook and lookFlat.Magnitude > 0.01 then
+			local ang = math.atan2(st.lastLook:Cross(lookFlat).Y, st.lastLook:Dot(lookFlat))
+			st.yawRate += ((ang / dt) - st.yawRate) * damp(9, dt)
+		end
+		if lookFlat.Magnitude > 0.01 then st.lastLook = lookFlat.Unit end
+
+		-- one short ray down serves two jobs: is there ground under the feet (works for remote players too, where
+		-- Humanoid.FloorMaterial is not reliable), and what is the ground's slope
+		groundRay.FilterDescendantsInstances = { char }
+		local reach = hum.HipHeight + root.Size.Y / 2 + 1.6
+		local hit = Workspace:Raycast(root.Position, Vector3.new(0, -reach, 0), groundRay)
+		local inAir = hit == nil
+		st.airT = inAir and (st.airT + dt) or 0
+		local airborne = inAir and st.airT > 0.09 -- debounce: stepping off a kerb is not a fall
+		st.air += ((airborne and 1 or 0) - st.air) * damp(16, dt)
+		if airborne then
+			st.fallV = math.max(st.fallV, -vel.Y)
+			if not st.wasAir then st.lead = (math.sin(st.phase) >= 0) and 1 or -1 end -- the leg that was leading keeps leading
+		elseif st.wasAir then
+			-- landing: depth scales with fall speed; the crouch spring then recovers
+			local depth = sm((st.fallV - 16) / 60)
+			if depth > 0.04 then st.crouch.x = math.max(st.crouch.x, 0.18 + 0.82 * depth) end
+			if isMe then player:SetAttribute("PlayerLandDepth", depth) end
+			-- hard landings kick up a ring of dust at the feet
+			if depth > 0.25 and hit then
+				local puff = Instance.new("Part")
+				puff.Anchored, puff.CanCollide, puff.CanQuery, puff.CanTouch, puff.CastShadow = true, false, false, false, false
+				puff.Transparency = 1
+				puff.Size = Vector3.new(2, 0.2, 2)
+				puff.CFrame = CFrame.new(hit.Position + Vector3.new(0, 0.15, 0))
+				local em = Instance.new("ParticleEmitter")
+				em.Texture = "rbxasset://textures/particles/smoke_main.dds"
+				local ground = hit.Instance:IsA("Terrain") and Color3.fromRGB(150, 140, 120) or hit.Instance.Color
+				em.Color = ColorSequence.new(ground:Lerp(Color3.fromRGB(190, 180, 165), 0.6))
+				em.Lifetime = NumberRange.new(0.5, 0.9)
+				em.Speed = NumberRange.new(5, 9 + 6 * depth)
+				em.SpreadAngle = Vector2.new(85, 85)
+				em.EmissionDirection = Enum.NormalId.Top
+				em.Acceleration = Vector3.new(0, 1.5, 0)
+				em.Drag = 3
+				em.Rate = 0
+				em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.6), NumberSequenceKeypoint.new(1, 2.2 + depth * 1.5) })
+				em.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 1) })
+				em.Parent = puff
+				puff.Parent = Workspace
+				em:Emit(6 + math.floor(depth * 12))
+				game:GetService("Debris"):AddItem(puff, 1.2)
+			end
+			st.fallV = 0
+		end
+		st.wasAir = airborne
+
+		-- ===== slope under the player =====
+		local slopeT = 0
+		if hit and not airborne then
+			local nl = root.CFrame:VectorToObjectSpace(hit.Normal)
+			slopeT = math.clamp(math.atan2(nl.Z, nl.Y), -0.7, 0.7) -- + = uphill in front of you
+		end
+		stepSp(st.slope, slopeT, 60, 12, dt)
+
+		-- ===== gait =====
+		local a = sm((speed - 2) / 22) -- 0 = amble, 1 = full sprint
+		st.a += (a - st.a) * damp(6, dt)
+		a = st.a
+		st.mw += (((speed > 0.8 and not airborne) and 1 or 0) - st.mw) * damp(11, dt)
+		local mw = st.mw
+		local idleW = (1 - mw) * (1 - st.air)
+		local slopeShorten = 1 - math.clamp(math.abs(st.slope.x), 0, 0.5) * 0.35
+		local cycleLen = math.clamp(4.5 + speed * 0.28, 5, 11.5) * slopeShorten -- studs per full stride cycle
+		local dir = fwd >= -0.5 and 1 or -0.8 -- backpedal plays the cycle reversed and a bit slower
+		if not airborne then st.phase = (st.phase + dt * speed * dir / cycleLen * TAU) % TAU end
+		local ph = st.phase
+		local s, c = math.sin(ph), math.cos(ph)
+
+		local hipAmp = lerp(0.42, 0.98, a) * mw
+		local kneeSw = lerp(0.55, 1.55, a) * mw
+		local k0 = lerp(0.05, 0.34, a) * mw
+		local armAmp = lerp(0.38, 1.1, a) * mw
+		local elbow0 = lerp(0.14, 1.25, a) * mw
+		local leanT = lerp(0.03, 0.30, a) * mw
+		local bobAmp = lerp(0.014, 0.085, a) * mw
+		local yawAmp = lerp(0.05, 0.15, a) * mw
+
+		-- ===== body springs: lean to acceleration, bank into turns, slope =====
+		local pitchT = leanT + math.clamp(st.acc * 0.0065, -0.2, 0.22) + st.slope.x * 0.7 * mw -- + = leaning FORWARD here
+		local rollT = math.clamp(st.yawRate * speed * 0.0016, -0.17, 0.17) * mw + math.sin(t * 0.33) * 0.022 * idleW
+		stepSp(st.pitch, pitchT, 85, 11, dt)
+		stepSp(st.roll, rollT, 85, 11, dt)
+		stepSp(st.crouch, 0, 72, 10.5, dt) -- landing recovery
+		stepSp(st.strafe, math.clamp(lateral * 0.012, -0.15, 0.15), 70, 10, dt)
+
+		-- ===== camera-driven head look (you) / idle glances (others) =====
+		local lyT, lpT = 0, 0
+		if isMe and cam then
+			local rel = root.CFrame:VectorToObjectSpace(cam.CFrame.LookVector)
+			lyT = math.clamp(math.atan2(-rel.X, -rel.Z) * 0.55, -0.9, 0.9)
+			lpT = math.clamp(math.asin(math.clamp(rel.Y, -1, 1)) * 0.5, -0.5, 0.5)
+		else
+			lyT = (math.sin(t * 0.37) * 0.12 + math.sin(t * 0.93) * 0.05) * idleW
+		end
+		stepSp(st.lookYaw, lyT, 55, 9, dt)
+		stepSp(st.lookPitch, lpT, 55, 9, dt)
+
+		-- ===== assemble the pose =====
+		local p = st.pose
+		for _, k in ipairs(KEYS) do
+			local e = p[k]
+			e.x, e.y, e.z, e.dy = 0, 0, 0, 0
+		end
+		local leanF = st.pitch.x -- + forward
+		local bob = bobAmp * math.cos(2 * ph)
+		local pelvisYaw = -yawAmp * s
+		local pelvisRoll = lerp(0.02, 0.05, a) * mw * s + st.roll.x
+
+		-- legs
+		local hipR = -s * hipAmp
+		local hipL = s * hipAmp
+		local kneeR = -(k0 + kneeSw * math.max(0, -c) ^ 1.4)
+		local kneeL = -(k0 + kneeSw * math.max(0, c) ^ 1.4)
+		-- idle: the relaxed leg softens, standing weight shifts
+		local shift = math.sin(t * 0.33)
+		kneeR += -0.05 * (0.5 + 0.5 * shift) * idleW
+		kneeL += -0.05 * (0.5 - 0.5 * shift) * idleW
+		p.RH.x, p.LH.x, p.RK.x, p.LK.x = hipR, hipL, kneeR, kneeL
+
+		-- arms (swing opposite the legs; elbows flex more as you speed up)
+		local armOff = -0.08 * mw + (-0.04) * idleW
+		local breath = math.sin(t * 1.75)
+		p.RS.x = s * armAmp + armOff + breath * 0.012 * idleW
+		p.LS.x = -s * armAmp + armOff + breath * 0.012 * idleW
+		p.RS.z = 0.05 * idleW + 0.06 * a * mw
+		p.LS.z = -0.05 * idleW - 0.06 * a * mw
+		p.RE.x = elbow0 + 0.3 * a * math.max(0, s) + 0.2 * idleW
+		p.LE.x = elbow0 + 0.3 * a * math.max(0, -s) + 0.13 * idleW
+		p.RW.x = 0.12 * s * a * mw
+		p.LW.x = -0.12 * s * a * mw
+
+		-- torso: counter-rotates the pelvis; breathes; leans
+		p.W.y = (yawAmp * 1.8) * s
+		p.W.x = -leanF * 0.65 + breath * 0.016 * idleW
+		p.W.z = -pelvisRoll * 0.6
+		p.RT.dy = bob
+		p.RT.x = -leanF * 0.35
+		p.RT.y = pelvisYaw
+		p.RT.z = pelvisRoll + st.strafe.x * 0.5
+
+		-- head: stays level (cancels torso lean and roll), then looks
+		p.N.x = leanF * 0.5 + st.lookPitch.x + math.sin(t * 1.1) * 0.012 * idleW
+		p.N.y = st.lookYaw.x - (pelvisYaw + p.W.y) * 0.5
+		p.N.z = -(pelvisRoll) * 0.6
+
+		-- ===== air pose =====
+		local air = st.air
+		if air > 0.01 then
+			local rising = sm(vel.Y / 30)
+			local fall = sm(-vel.Y / 55)
+			local hSpd = sm(speed / 14)
+			local lead = st.lead
+			local function mix(e, x, y, z, dy)
+				e.x = lerp(e.x, x or e.x, air)
+				if y then e.y = lerp(e.y, y, air) end
+				if z then e.z = lerp(e.z, z, air) end
+				if dy then e.dy = lerp(e.dy, dy, air) end
+			end
+			-- legs: leaping stride when moving, tucked when standing; extend as the ground approaches
+			local reach = fall * 0.5
+			local hLead = lerp(0.3, 0.85, hSpd) * (1 - reach * 0.4)
+			local hTrail = lerp(0.3, -0.45, hSpd) * (1 - reach)
+			local kLead = lerp(-0.5, -0.95, hSpd) * (1 - reach * 0.7)
+			local kTrail = lerp(-0.55, -0.55, hSpd) * (1 - reach * 0.6) - 0.15
+			mix(p.RH, lead > 0 and hLead or hTrail)
+			mix(p.LH, lead > 0 and hTrail or hLead)
+			mix(p.RK, lead > 0 and kLead or kTrail)
+			mix(p.LK, lead > 0 and kTrail or kLead)
+			-- arms: drive up on the way up, spread out on the way down
+			local armX = lerp(0.35, 1.5, rising) * (1 - fall) + 0.25 * fall
+			mix(p.RS, armX * (lead > 0 and -0.3 or 1) + 0.2, nil, 0.1 + 0.95 * fall)
+			mix(p.LS, armX * (lead > 0 and 1 or -0.3) + 0.2, nil, -(0.1 + 0.95 * fall))
+			mix(p.RE, 0.55 - 0.25 * fall)
+			mix(p.LE, 0.55 - 0.25 * fall)
+			mix(p.W, -0.04)
+			mix(p.RT, nil, 0, 0)
+			p.RT.x = lerp(p.RT.x, -0.05 - 0.08 * hSpd, air)
+			p.RT.z = lerp(p.RT.z, 0, air)
+			p.N.x = lerp(p.N.x, st.lookPitch.x - 0.05 + 0.1 * fall, air)
+		end
+
+		-- ===== landing / crouch: pelvis drops and the knees + hips absorb it so the feet stay planted =====
+		local cr = math.clamp(st.crouch.x, 0, 1)
+		if math.abs(cr) > 0.003 then
+			local drop = cr * 1.15 -- studs the pelvis sinks
+			local kappa = 2 * math.acos(math.clamp(1 - drop / 2.2, -1, 1))
+			p.RT.dy -= drop
+			p.RH.x += kappa * 0.5
+			p.LH.x += kappa * 0.5
+			p.RK.x -= kappa
+			p.LK.x -= kappa
+			p.W.x -= cr * 0.28 -- chest drops forward over the knees
+			p.N.x += cr * 0.22
+			local armSwing = cr * 0.55
+			p.RS.x += armSwing
+			p.LS.x += armSwing
+			p.RE.x += cr * 0.3
+			p.LE.x += cr * 0.3
+		end
+
+		-- ===== held-weapon stance (the weapon arm stays ready; the free arm keeps swinging) =====
+		if stance and hw then
+			local w = (j.sw or 1) * lerp(0.8, 0.5, a * mw)
+			for key, ang in pairs(stance) do
+				local e = p[key]
+				if e then
+					e.x = e.x + ((ang.x or 0) - e.x) * w
+					e.y = e.y + ((ang.y or 0) - e.y) * w
+					e.z = e.z + ((ang.z or 0) - e.z) * w
+				end
+			end
+		end
+
+		-- ===== write =====
+		local m = j.m
+		for _, k in ipairs(KEYS) do
+			local e = p[k]
+			local cf = CFrame.Angles(e.x, e.y, e.z)
+			if k == "RT" then cf = CFrame.new(0, e.dy, 0) * cf end
+			m[k].Transform = cf
+		end
+		j.runWeight = 0
+		return true
+	end
+end
+
+
+local plWarned = false
+function PL.safe(...)
+	local ok, res = pcall(PL.update, ...)
+	if not ok then
+		if not plWarned then
+			plWarned = true
+			warn("[Ascension] player locomotion error: " .. tostring(res))
+		end
+		return false
+	end
+	return res
+end
+
 -- ===== HELD WEAPON: ready stance, draw on equip, idle flourish, glow pulse =====
 UI.RunTuning = {
  Walk = {Lean=3, Arm=20, Hip=25, Knee=20, Bob=.03, Cadence=1.5, Blend=.18},
@@ -2021,19 +2350,19 @@ RunSvc.PreSimulation:Connect(function(dt)
 		local char = plr.Character
 		local id = char and char:GetAttribute("WeaponId")
 		local w = id and Config.Weapons[id]
-		local j = w and getJoints(char)
+		local j = getJoints(char) -- every R15 player gets locomotion, with or without a weapon
 		if j then
 			-- Restore the Void-run ROOT offset before an attack, guard, emote, flight
 			-- or mount takes ownership of joints. Otherwise the crouched root can
 			-- linger because those higher-priority branches skip VoidRunner().
 			if STANCE.VoidRunState[char] and (char:GetAttribute("Flying") or char:GetAttribute("Mounted")
 				or j.busy or plr:GetAttribute("Blocking")
-				or (plr == player and player:GetAttribute("CurrentEmote"))) then
+				or plr:GetAttribute("CurrentEmote")) then
 				STANCE.VoidRunState[char] = nil
 				if j.m.RT then j.m.RT.Transform = CFrame.identity end
 				if plr == player then player:SetAttribute("VoidSwordRunActive", false) end
 			end
-			if lastWeapon[char] and lastWeapon[char] ~= id then
+			if w and lastWeapon[char] and lastWeapon[char] ~= id then
 				playAnim(char, DRAW[w.Type])
 				Sfx.play("draw", { part = char:FindFirstChild("HumanoidRootPart"), vol = plr == player and 1 or 0.5 })
 			end
@@ -2042,7 +2371,7 @@ RunSvc.PreSimulation:Connect(function(dt)
 			if char:GetAttribute("Flying") then
 				j.sw = 0
 				j.idleT = 0
-			elseif j.busy or (plr == player and player:GetAttribute("CurrentEmote")) then
+			elseif j.busy or plr:GetAttribute("CurrentEmote") then
 				j.runWeight = 0
 				j.sw = 0
 				j.idleT = 0
@@ -2055,6 +2384,17 @@ RunSvc.PreSimulation:Connect(function(dt)
 					j.m.LK.Transform = CFrame.Angles(-0.9, 0, 0)
 				end
 				local breath = math.sin(now * 1.8) * 0.04
+				local curStance = nil
+				if w then
+					local heldW = char:FindFirstChild("HeldWeapon")
+					local skinRef = heldW and heldW:GetAttribute("SwordReferenceSkin")
+					local combatRef = heldW and heldW:GetAttribute("SwordCombatFamily")
+					curStance = STANCE[w.Type]
+					if w.Type == "Melee" then
+						if skinRef == "Void" or ((not skinRef or skinRef == "") and combatRef == "Abyssal") then curStance = STANCE.VoidReference
+						elseif id == "Wooden Sword" then curStance = STANCE.WoodenReference end
+					end
+				end
 				if plr:GetAttribute("Blocking") then
 					j.runWeight = 0
 					j.m.RS.Transform = CFrame.Angles(1.15, 0.15, -0.25)
@@ -2065,26 +2405,11 @@ RunSvc.PreSimulation:Connect(function(dt)
 					j.m.N.Transform = CFrame.Angles(0.08, 0, 0)
 				elseif STANCE.VoidRunner(plr,char,j,now) then
      -- Shadow-blade run reference: crouch, low trailing weapon, alternate knees.
-				elseif plr == player and UI.heroicRun(j, char, dt) then
-					-- Local locomotion owns joints only when no action has priority.
-				elseif plr ~= player and plr:GetAttribute("Sprinting") and not char:GetAttribute("Mounted") then
-					local run = math.sin(now * 10)
-					j.m.W.Transform = CFrame.Angles(-0.22, 0, 0)
-					j.m.N.Transform = CFrame.Angles(0.12, 0, 0)
-					j.m.RS.Transform = CFrame.Angles(run * 0.65 - 0.2, 0, 0)
-					j.m.LS.Transform = CFrame.Angles(-run * 0.65 - 0.2, 0, 0)
-					j.m.RH.Transform = CFrame.Angles(-run * 0.55, 0, 0)
-					j.m.LH.Transform = CFrame.Angles(run * 0.55, 0, 0)
-				else
-					local held=char:FindFirstChild("HeldWeapon")
-     local skin=held and held:GetAttribute("SwordReferenceSkin")
-     local combat=held and held:GetAttribute("SwordCombatFamily")
-     local stance=STANCE[w.Type]
-     if w.Type=="Melee" then
-      if skin=="Void" or ((not skin or skin=="") and combat=="Abyssal") then stance=STANCE.VoidReference
-      elseif id=="Wooden Sword" then stance=STANCE.WoodenReference end
-     end
-					for key, ang in pairs(stance) do
+				elseif PL.safe(plr, char, j, dt, now, curStance, w) then
+					-- Player Locomotion v2 owns the joints (gait, lean, idle, air, landing) and blends the weapon stance in.
+				elseif w then
+					-- special states PL declines (e.g. far away): hold the plain weapon stance
+					for key, ang in pairs(curStance or {}) do
 						local cf = CFrame.Angles((ang.x or 0) + (key == "RS" and breath or 0), ang.y or 0, ang.z or 0)
 						j.m[key].Transform = CFrame.new():Lerp(cf, j.sw)
 					end
@@ -2096,7 +2421,7 @@ RunSvc.PreSimulation:Connect(function(dt)
 				else
 					j.idleT = 0
 				end
-				if j.idleT > 9 then
+				if w and j.idleT > 9 then
 					j.idleT = 0
 					playAnim(char, FLOURISH[w.Type])
 				end
