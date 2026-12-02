@@ -33,7 +33,7 @@ local function fade(p,duration,goalSize,goalCf)
  local target={Transparency=1}
  if goalSize then target.Size=goalSize end
  if goalCf then target.CFrame=goalCf end
- Tween:Create(p,TweenInfo.new(duration,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),target):Play()
+ Tween:Create(p,TweenInfo.new(duration,Enum.EasingStyle.Exponential,Enum.EasingDirection.Out),target):Play()
 end
 local function ring(model,pos,r,color,n,duration,rise)
  n=math.max(6,n)
@@ -67,6 +67,42 @@ local function spark(model,pos,color,quality)
   NumberSequenceKeypoint.new(1,0)})
  emitter.Rate=0;emitter.Parent=a
  emitter:Emit(quality==0 and 8 or 20)
+end
+-- Falling energy: accelerates like a real falling object (ease-IN), then detonates on the ground
+local function drop(model,top,ground,color,width,onLand)
+ local dir=ground-top
+ local p=part(model,"FallingEnergy",Vector3.new(width,width,math.max(dir.Magnitude*.35,2)),CFrame.lookAt(top,ground),color,.08)
+ local mid=ground-dir.Unit*(p.Size.Z*.5)
+ local t=Tween:Create(p,TweenInfo.new(.2,Enum.EasingStyle.Quad,Enum.EasingDirection.In),{CFrame=CFrame.lookAt(mid,mid+dir)})
+ t.Completed:Connect(function()
+  fade(p,.2,Vector3.new(width*.3,width*.3,.5))
+  if onLand then onLand() end
+ end)
+ t:Play()
+end
+-- Flat shockwave disc: leaves fast, slows, thins out
+local function shock(model,pos,radius,color,duration)
+ local p=part(model,"Shockwave",Vector3.new(.12,1,1),CFrame.new(pos)*CFrame.Angles(0,0,math.pi/2),color,.2)
+ p.Shape=Enum.PartType.Cylinder
+ Tween:Create(p,TweenInfo.new(duration or .45,Enum.EasingStyle.Exponential,Enum.EasingDirection.Out),
+  {Size=Vector3.new(.05,radius*2,radius*2),Transparency=1}):Play()
+end
+-- Chips thrown up from the ground that fall, bounce and settle (client physics)
+local function debrisChips(model,pos,color,quality,n)
+ if quality==0 then return end
+ for i=1,n or 6 do
+  local c=Instance.new("Part")
+  c.Name="SkillChip";c.Size=Vector3.new(.3,.3,.3)*(.7+math.random()*.9)
+  c.Material=Enum.Material.Slate;c.Color=color:Lerp(Color3.fromRGB(70,60,55),.5)
+  c.CanQuery=false;c.CanTouch=false
+  c.CustomPhysicalProperties=PhysicalProperties.new(.05,.4,.45,1,1) -- featherweight: never shoves a player
+  c.CFrame=CFrame.new(pos+Vector3.new(0,.6,0))
+  local a=i*2.399
+  c.AssemblyLinearVelocity=Vector3.new(math.cos(a)*(5+math.random()*7),11+math.random()*9,math.sin(a)*(5+math.random()*7))
+  c.AssemblyAngularVelocity=Vector3.new(math.random()*18,math.random()*18,math.random()*18)
+  c.Parent=model
+  count+=1
+ end
 end
 local function shard(model,from,to,color,duration,width)
  local dir=to-from
@@ -145,6 +181,8 @@ signal.OnClientEvent:Connect(function(userId,kind,origin,finish,radius,color,ski
   bladeArc(m,origin,forward,color,quality)
   if lower:find("slam") or lower:find("quake") then
    crystalBurst(m,ground,color,quality)
+   shock(m,ground,math.min(magnitude,16),color,.55)
+   debrisChips(m,ground,color,quality,7)
   end
  elseif kind=="Buff" then
   ring(m,origin+Vector3.new(0,1.1,0),2.8,color,quality==0 and 7 or 12,.7,1.8)
@@ -166,7 +204,12 @@ signal.OnClientEvent:Connect(function(userId,kind,origin,finish,radius,color,ski
   if lower:find("lightning") or lower:find("storm") then
    lightning(m,finish,color,quality)
   else
-   shard(m,finish+Vector3.new(0,23,0),finish+Vector3.new(0,2,0),color,.45,.6)
+   local land=finish+Vector3.new(0,.35,0)
+   drop(m,finish+Vector3.new(0,26,0),land,color,.7,function()
+    shock(m,land,math.min(magnitude*.7,15),color,.5)
+    debrisChips(m,land,color,quality,8)
+    spark(m,land+Vector3.new(0,1,0),color,quality)
+   end)
   end
  elseif kind=="Line" then
   local vector=finish-origin
@@ -174,9 +217,14 @@ signal.OnClientEvent:Connect(function(userId,kind,origin,finish,radius,color,ski
    local f=vector.Unit
    local right=Vector3.new(-f.Z,0,f.X)
    for _,offset in ipairs(quality==0 and {0} or {-1.2,0,1.2}) do
-    shard(m,origin+right*offset+Vector3.new(0,2,0),
-     origin+f*math.min(vector.Magnitude,80)+right*offset+Vector3.new(0,2,0),
-     color,.55,offset==0 and .35 or .18)
+    local a=origin+right*offset+Vector3.new(0,2,0)
+    local b=origin+f*math.min(vector.Magnitude,80)+right*offset+Vector3.new(0,2,0)
+    local len=(b-a).Magnitude
+    local beam=part(m,"3DEnergyShard",Vector3.new(offset==0 and .35 or .18,offset==0 and .35 or .18,1),CFrame.lookAt(a+f*.5,b),color,.1)
+    local fired=Tween:Create(beam,TweenInfo.new(.14,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),
+     {Size=Vector3.new(beam.Size.X,beam.Size.Y,len),CFrame=CFrame.lookAt((a+b)*.5,b)})
+    fired.Completed:Connect(function() fade(beam,.4,Vector3.new(.06,.06,len*.6)) end)
+    fired:Play()
    end
   end
   crystalBurst(m,finish,color,quality)

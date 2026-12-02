@@ -70,12 +70,15 @@ local function update()
   emitter.Enabled=false
   if weather=="Rain" then
    emitter.Texture="rbxasset://textures/particles/sparkles_main.dds"
+   emitter.Orientation=Enum.ParticleOrientation.VelocityParallel -- drops align with their fall direction
+   emitter.Drag=0.05
    emitter.Color=ColorSequence.new(Color3.fromRGB(147,192,255))
    emitter.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,.12),NumberSequenceKeypoint.new(.6,.11),NumberSequenceKeypoint.new(1,.02)})
    emitter.Acceleration=Vector3.new(0,-16,0)
    emitter.Speed=NumberRange.new(24,34)
    emitter.Lifetime=NumberRange.new(.75,1.2)
   elseif weather=="Ash" then
+   emitter.Orientation=Enum.ParticleOrientation.FacingCamera
    emitter.Texture="rbxasset://textures/particles/smoke_main.dds"
    emitter.Color=ColorSequence.new(Color3.fromRGB(130,104,95))
    emitter.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,.3),NumberSequenceKeypoint.new(.6,.47),NumberSequenceKeypoint.new(1,0)})
@@ -83,6 +86,7 @@ local function update()
    emitter.Speed=NumberRange.new(2,6)
    emitter.Lifetime=NumberRange.new(2,3)
   elseif weather=="Breeze" then
+   emitter.Orientation=Enum.ParticleOrientation.FacingCamera
    emitter.Texture="rbxasset://textures/particles/sparkles_main.dds"
    emitter.Color=ColorSequence.new(Color3.fromRGB(156,225,141))
    emitter.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,.08),NumberSequenceKeypoint.new(.6,.16),NumberSequenceKeypoint.new(1,0)})
@@ -101,13 +105,29 @@ Workspace:GetAttributeChangedSignal("RealmTimeOfDay"):Connect(update)
 player:GetAttributeChangedSignal("PerformanceTier"):Connect(update)
 player:GetAttributeChangedSignal("RealmHazardExposure"):Connect(update)
 player:GetAttributeChangedSignal("RealmHazardType"):Connect(update)
+-- The emitter follows the camera EVERY frame (it used to jump 5x/second, which made the rain visibly hitch),
+-- and the wind gusts: rain slants and ash drifts with a slow, irregular gust instead of a constant lean.
+RunService.PreRender:Connect(function()
+ local camera=Workspace.CurrentCamera
+ if camera then holder.CFrame=CFrame.new(camera.CFrame.Position+Vector3.new(0,22,0)) end
+ if emitter.Enabled then
+  local t=Workspace:GetServerTimeNow()
+  local gust=math.sin(t*.35)*.6+math.sin(t*.91+1.3)*.4+math.sin(t*2.3)*.12
+  if lastWeather=="Rain" then
+   emitter.Acceleration=Vector3.new(gust*7,-16,gust*3)
+  elseif lastWeather=="Ash" then
+   emitter.Acceleration=Vector3.new(-3+gust*2.5,-1,gust)
+  elseif lastWeather=="Breeze" then
+   emitter.Acceleration=Vector3.new(4+gust*3,1,2+gust)
+  end
+ end
+end)
 local accum=0
 RunService.Heartbeat:Connect(function(dt)
  accum+=dt
  if accum<.2 then return end
  accum=0
  local camera=Workspace.CurrentCamera
- if camera then holder.CFrame=CFrame.new(camera.CFrame.Position+Vector3.new(0,22,0)) end
  -- Prevent the sky status from covering the health/XP HUD on compact viewports.
  local ascensionUI=player.PlayerGui:FindFirstChild("AscensionUI")
  local hud=ascensionUI and ascensionUI:FindFirstChild("PlayerHUD")

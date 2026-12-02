@@ -34,33 +34,41 @@ local function track(obj)
 end
 for _,obj in ipairs(grand:GetDescendants()) do track(obj) end
 grand.DescendantAdded:Connect(track)
-local accumulator=0
-local seconds=0
-RS.Heartbeat:Connect(function(dt)
- accumulator+=dt
- local low=player:GetAttribute("PerformanceMode")=="Low"
- local frameGap=low and .32 or .12
- if accumulator<frameGap then return end
- seconds+=accumulator
- accumulator=0
+-- Smooth per-frame motion on a shared server-synced clock; distance-scaled stride, batched writes.
+local frame=0
+local parts,cfs={}, {}
+RS.PreRender:Connect(function()
+ frame+=1
  local camera=workspace.CurrentCamera
  if not camera then return end
+ local low=player:GetAttribute("PerformanceMode")=="Low"
  local camPos=camera.CFrame.Position
- for _,entry in ipairs(entries) do
+ local t=workspace:GetServerTimeNow()
+ table.clear(parts);table.clear(cfs)
+ for i,entry in ipairs(entries) do
   local obj=entry.obj
   if obj.Parent then
    local distance=(camPos-entry.base.Position).Magnitude
    if distance<(low and 120 or 260) then
-    local wave=math.sin(seconds*.74+entry.phase)*.6
-    obj.CFrame=entry.base*CFrame.new(0,wave,0)*CFrame.Angles(0,seconds*.18,0)
+    local step=distance<70 and 1 or (distance<150 and 2 or 4)
+    if (frame+i)%step==0 then
+     local wave=math.sin(t*.74+entry.phase)*.6+math.sin(t*1.6+entry.phase*2)*.07
+     parts[#parts+1]=obj
+     cfs[#cfs+1]=entry.base*CFrame.new(0,wave,0)*CFrame.Angles(0,t*.18+entry.phase,0)
+    end
    end
   end
  end
  if not low and (camPos-portalCenter).Magnitude<270 then
-  local move=CFrame.new(portalCenter)*CFrame.Angles(0,0,seconds*.15)*CFrame.new(-portalCenter)
+  local spin=t*.15+math.sin(t*.11)*.25
+  local move=CFrame.new(portalCenter)*CFrame.Angles(0,0,spin)*CFrame.new(-portalCenter)
   for _,entry in ipairs(portalRings) do
-   if entry.obj.Parent then entry.obj.CFrame=move*entry.base end
+   if entry.obj.Parent then
+    parts[#parts+1]=entry.obj
+    cfs[#cfs+1]=move*entry.base
+   end
   end
  end
+ if #parts>0 then workspace:BulkMoveTo(parts,cfs,Enum.BulkMoveMode.FireCFrameChanged) end
 end)
-print("[Ascension] Grand kingdom 3D animation ready: adaptive crystals & true volumetric gate")
+print("[Ascension] Grand kingdom 3D animation ready: smooth per-frame crystals & gate")

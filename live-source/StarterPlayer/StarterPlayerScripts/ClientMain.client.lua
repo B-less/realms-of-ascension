@@ -475,9 +475,9 @@ local ANIMS = {
 	-- Bow: turn side-on, extend, draw, hold, release with a recoil
 	Ranged = {
 		{ t = 0.1, e = "out", pose = { lx = 1.55, rx = 1.0, re = 0.8, wy = 0.4, ny = -0.4, rh = 0.15, lh = -0.15, dp = -0.1 } },
-		{ t = 0.14, e = "io", pose = { lx = 1.55, rx = 1.5, re = 2.0, rw = -0.3, wy = 0.55, ny = -0.55, rh = 0.2, lh = -0.2, dp = -0.15, wx = 0.1 } },
-		{ t = 0.05, e = "snap", hold = 0.08, pose = { lx = 1.5, rx = 1.2, re = 0.2, rw = 0.5, wy = 0.45, ny = -0.5, rh = 0.2, lh = -0.2, wx = 0.15, rp = 0.08 } },
-		{ t = 0.2, e = "io", pose = {} },
+		{ t = 0.14, e = "io", hold = 0.04, pose = { lx = 1.55, rx = 1.5, re = 2.0, rw = -0.3, wy = 0.55, ny = -0.55, rh = 0.2, lh = -0.2, dp = -0.15, wx = 0.1 } }, -- draw, then a beat at anchor (PlayerBowFX looses at 0.30s)
+		{ t = 0.05, e = "snap", hold = 0.1, pose = { lx = 1.5, rx = 1.2, re = 0.2, rw = 0.5, wy = 0.45, ny = -0.5, rh = 0.2, lh = -0.2, wx = 0.15, rp = 0.08 } },
+		{ t = 0.24, e = "io", pose = {} },
 	},
 	-- Staff cast: crouch, raise, lean back, thrust
 	Magic = {
@@ -931,6 +931,13 @@ Remotes.AttackFx.OnClientEvent:Connect(function(userId, weaponType, origin, fini
 	local sk = SHAKES[weaponType]
 	if sk then
 		shakeFor(userId, sk[1], sk[2], sk[3])
+	end
+	-- R15 archers get the full bow shot from PlayerBowFX (nocked arrow, draw, release, ballistic flight)
+	if weaponType == "Ranged" and attackerChar then
+		local hw = attackerChar:FindFirstChild("HeldWeapon")
+		if hw and hw:FindFirstChild("UpperLimb") and attackerChar:FindFirstChild("RightHand") then
+			return
+		end
 	end
 	local fx = FX[weaponType] or FX.Melee
 	local offset = finish - origin
@@ -1471,6 +1478,321 @@ end)
 -- ===== ENEMY ANIMATION (walk cycle, attack swing, flinch, fade-out) =====
 local enemyAnim = {}
 
+local EA = {} -- enemy animation helpers (kept in one table to stay under the 200-local limit)
+do
+-- ===== ENEMY ANIMATION v2 =====
+-- One controller for every enemy and pet. Gait is driven by distance travelled (no foot-skating), the body is
+-- a spring-damped system (lean into acceleration, bank into turns, breathe, shift weight), attacks have real
+-- anticipation -> strike -> follow-through -> recovery timed to the server's damage moment, hits knock the body
+-- with a spring impulse, the head tracks its target, and death is a buckle-and-fall with a bounce.
+-- Joint conventions: front is -Z, +pitch leans BACK, shoulder/hip +X rotation swings forward/up.
+local PlayersSvc = game:GetService("Players")
+local function newSpring(x) return { x = x or 0, v = 0 } end
+local function stepSpring(sp, target, k, c, dt)
+	sp.v += (k * (target - sp.x) - c * sp.v) * dt
+	sp.x += sp.v * dt
+end
+local function smooth(u)
+	u = math.clamp(u, 0, 1)
+	return u * u * (3 - 2 * u)
+end
+local function damp(rate, dt) return 1 - math.exp(-rate * dt) end
+local function lerp(a, b, t) return a + (b - a) * t end
+
+local ROT_KINDS = { "sh", "hip", "quad", "neck", "tail", "rigid", "sway" }
+
+local function newRig()
+	local r = { seen = setmetatable({}, { __mode = "k" }) }
+	for _, k in ipairs(ROT_KINDS) do r[k] = {} end
+	return r
+end
+
+-- Collect every animatable joint. Models stream in piece by piece, so this runs repeatedly until stable.
+local function scanRig(model, rig)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Motor6D") and not rig.seen[d] then
+			local n = string.lower(d.Name)
+			local kind, e = nil, { m = d, c0 = d.C0, side = 1 }
+			if n == "rshoulder" or n == "lshoulder" then
+				kind, e.side = "sh", (n:sub(1, 1) == "r") and 1 or -1
+			elseif n == "rhip" or n == "lhip" then
+				kind, e.side = "hip", (n:sub(1, 1) == "r") and 1 or -1
+			elseif n == "fl" or n == "fr" or n == "bl" or n == "br" then
+				kind, e.side = "quad", (n:sub(2, 2) == "r") and 1 or -1
+				e.front = n:sub(1, 1) == "f"
+			elseif n:find("neck") then
+				kind = "neck"
+			elseif n:find("tail") then
+				kind = "tail"
+			elseif n == "rigid" then
+				kind = "rigid"
+			elseif d:GetAttribute("SwayF") then
+				kind = "sway"
+			end
+			if kind then
+				rig.seen[d] = true
+				table.insert(rig[kind], e)
+			end
+		end
+	end
+end
+
+-- Attack curve. t = seconds since the server started the attack; W = windup (server damage lands at t = W).
+-- Returns raise (arm angle), lean (+back), twist, dip, lunge (+back), weight (how much it overrides the walk).
+local function attackCurve(st, t)
+	local W = st.atkW
+	local heavy = st.heavy
+	local S = heavy and 0.15 or 0.10
+	local F = 0.14
+	local R = heavy and 0.55 or 0.38
+	if t < 0 or t > W + S + F + R then return nil end
+	local peak = heavy and 3.0 or 2.5
+	local low = heavy and 0.15 or 0.4
+	if t < W then
+		local u = t / W
+		local e = 1 - (1 - u) ^ 2.2
+		local quiver = heavy and math.sin(t * 38) * 0.05 * u or 0
+		return peak * e + quiver, 0.28 * e, 0.3 * e, -0.10 * e, 0.15 * e, smooth(t / 0.1)
+	elseif t < W + S then
+		local u = (t - W) / S
+		local e = u * u
+		return lerp(peak, low, e), lerp(0.28, -0.38, e), lerp(0.3, -0.35, e), lerp(-0.10, -0.16, e), lerp(0.15, -0.55, e), 1
+	elseif t < W + S + F then
+		local u = (t - W - S) / F
+		return low - 0.25 * math.sin(u * math.pi), -0.38, -0.35, -0.16, -0.55, 1
+	end
+	local u = smooth((t - W - S - F) / R)
+	return lerp(low, 0, u), lerp(-0.38, 0, u), lerp(-0.35, 0, u), lerp(-0.16, 0, u), lerp(-0.55, 0, u), 1 - u
+end
+
+local function hurtImpulse(st, power, sign)
+	st.hurtStart = os.clock()
+	local s = st.scale
+	st.pitch.v += 4.2 * power
+	st.roll.v += 3.2 * power * sign
+	st.yaw.v += 3.5 * power * -sign
+	st.lift.v -= 1.6 * power * s
+	st.kick.v += 9 * power
+end
+
+local function startDeath(model, st, now)
+	st.dead = true
+	st.deadStart = now
+	st.fallSign = (st.seed > 5) and -1 or 1 -- most fall backwards (knocked), some pitch forward
+	st.fadeParts = {}
+	for _, p in ipairs(model:GetDescendants()) do
+		if p:IsA("BasePart") then
+			table.insert(st.fadeParts, { p = p, t = p.Transparency })
+		end
+	end
+	st.pitch.v += 2.5 * st.fallSign
+end
+
+local function animateEnemy(model, st, dt, now)
+	local root = st.root
+	local rig = st.rig
+	local s = st.scale
+	if now >= st.nextScan then
+		scanRig(model, rig)
+		st.nextScan = now + ((#rig.sh + #rig.hip + #rig.quad + #rig.rigid > 0) and 4 or 0.8)
+	end
+
+	-- ===== measured motion =====
+	local vel = root.AssemblyLinearVelocity
+	local flat = Vector3.new(vel.X, 0, vel.Z)
+	local speed = flat.Magnitude
+	if speed < 0.4 then speed = 0 end
+	local look = root.CFrame.LookVector
+	local lookFlat = Vector3.new(look.X, 0, look.Z)
+	local fwd = flat:Dot(look)
+	st.acc += (((fwd - st.fwd) / dt) - st.acc) * damp(8, dt)
+	st.fwd = fwd
+	if st.lastLook and lookFlat.Magnitude > 0.01 then
+		local ang = math.atan2(st.lastLook:Cross(lookFlat).Y, st.lastLook:Dot(lookFlat))
+		st.yawRate += ((ang / dt) - st.yawRate) * damp(10, dt)
+	end
+	if lookFlat.Magnitude > 0.01 then st.lastLook = lookFlat.Unit end
+
+	local state = model:GetAttribute("AIState") or "Idle"
+	local t = now + st.seed
+
+	-- ===== death: buckle, fall with gravity-like acceleration, bounce, fade =====
+	if st.dead then
+		local td = now - st.deadStart
+		local FALL = 0.85
+		local u = math.clamp(td / FALL, 0, 1)
+		local ang = 1.5 * u * u * st.fallSign
+		local bounce = 0
+		if td > FALL then bounce = 0.09 * math.exp(-(td - FALL) * 7) * math.sin((td - FALL) * 22) * st.fallSign end
+		local sink = -0.75 * s * u * u
+		local B = CFrame.new(0, sink, 0) * CFrame.new(st.pivot) * CFrame.Angles(ang + bounce + st.pitch.x * (1 - u), st.yaw.x * (1 - u), st.roll.x * (1 - u)) * CFrame.new(-st.pivot)
+		stepSpring(st.pitch, 0, 40, 10, dt); stepSpring(st.yaw, 0, 40, 10, dt); stepSpring(st.roll, 0, 40, 10, dt)
+		stepSpring(st.kick, 1.0 * u, 60, 7, dt)
+		local legFold = 1.0 * smooth(td / 0.45) * st.fallSign
+		local armThrow = lerp(0.3, -0.5, u) + math.sin(td * 9) * 0.1 * (1 - u)
+		for _, e in ipairs(rig.rigid) do e.m.C0 = B * e.c0 end
+		for _, e in ipairs(rig.sh) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(armThrow, 0, e.side * (0.2 + st.kick.x)) end
+		for _, e in ipairs(rig.hip) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(legFold * e.side * 0.6, 0, 0) end
+		for _, e in ipairs(rig.quad) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(legFold * 0.6 * (e.front and 1 or -1), 0, e.side * 0.35 * u) end
+		for _, e in ipairs(rig.neck) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(0.3 * u * st.fallSign, 0, 0) end
+		for _, e in ipairs(rig.tail) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(0, 0, 0) end
+		for _, e in ipairs(rig.sway) do e.m.C0 = B * e.c0 end
+		local k = smooth((td - 1.25) / 0.9)
+		for _, f in ipairs(st.fadeParts) do
+			if f.p.Parent then f.p.Transparency = f.t + (1 - f.t) * k end
+		end
+		st.hl.FillTransparency = 1
+		return
+	end
+
+	-- ===== gait phase advances with DISTANCE travelled so feet match the ground speed =====
+	st.gaitW += ((speed > 0.6 and 1 or 0) - st.gaitW) * damp(9, dt)
+	st.gait += dt * math.clamp(speed * 2.4 / s, 0, 20)
+	local amp = math.clamp(0.3 + speed / 18, 0.3, 0.85) * st.gaitW
+	local sg = math.sin(st.gait)
+
+	-- ===== spring targets: lean into acceleration, bank into turns, breathe, shift weight =====
+	local breath = math.sin(t * 1.9)
+	local pitchT = -math.clamp(st.fwd * 0.012, -0.1, 0.2) - math.clamp(st.acc * 0.004, -0.12, 0.12) + breath * 0.012
+	local rollT = math.clamp(st.yawRate * speed * 0.01, -0.18, 0.18) + math.sin(t * 0.6) * 0.018 * (1 - st.gaitW) + sg * 0.035 * st.gaitW
+	local yawT = sg * 0.09 * st.gaitW
+	local liftT = math.abs(sg) * 0.07 * s * st.gaitW + breath * 0.015 * s
+
+	-- ===== state-driven overlays =====
+	local holdTarget, holdRaise = 0, 0
+	local neckWobble = 0
+	if state == "Stunned" or now - st.parryT < 0.5 then
+		pitchT += 0.22
+		neckWobble = math.sin(now * 9) * 0.25
+		rollT += math.sin(now * 5) * 0.06
+		holdTarget, holdRaise = 1, -0.2 + math.sin(now * 7) * 0.12
+	elseif state == "BossAction" then
+		holdTarget, holdRaise = 1, 2.1 + math.sin(now * 17) * 0.06
+		pitchT += 0.1
+	elseif state == "Evade" then
+		pitchT -= 0.2
+		liftT -= 0.08 * s
+		rollT += math.sin(now * 12) * 0.08
+	end
+	st.hold += (holdTarget - st.hold) * damp(10, dt)
+
+	-- attack / cast envelopes
+	local aRaise, aLean, aTwist, aDip, aLunge, aW = 0, 0, 0, 0, 0, 0
+	local lRaise = 0
+	local r, l, tw, dp, lu, w = attackCurve(st, now - st.atkStart)
+	if r then
+		aRaise, aLean, aTwist, aDip, aLunge, aW = r, l, tw, dp * s, lu * s, w
+		lRaise = attackCurve(st, now - st.atkStart - 0.035) or aRaise -- off-hand trails slightly
+	end
+	local cd = (now - st.castStart) / st.castDur
+	if cd >= 0 and cd < 1.35 then
+		if cd < 1 then
+			local e = 1 - (1 - cd) ^ 2
+			aRaise = 3.0 * e + math.sin(now * 40) * 0.05 * e
+			lRaise = aRaise
+			aLean, aDip, aW = 0.15 * e, 0.06 * s * e, math.max(aW, smooth(cd / 0.15))
+			liftT += 0.35 * s * e
+		else
+			local u = smooth((cd - 1) / 0.35)
+			aRaise = 0.1 -- slam: arms dropped, then the walk cycle takes back over as aW fades
+			lRaise = aRaise
+			aLean, aLunge, aW = -0.3 * (1 - u), -0.3 * s * (1 - u), 1 - u
+		end
+	end
+
+	-- hurt flash
+	local since = now - st.hurtStart
+	st.hl.FillTransparency = since < 0.4 and (1 - 0.72 * math.exp(-since * 11)) or 1
+
+	-- ===== springs =====
+	stepSpring(st.pitch, pitchT, 90, 11, dt)
+	stepSpring(st.roll, rollT, 90, 11, dt)
+	stepSpring(st.yaw, yawT, 80, 10, dt)
+	stepSpring(st.lift, liftT, 140, 14, dt)
+	stepSpring(st.kick, 0, 80, 6.5, dt)
+
+	-- ===== head tracking =====
+	if now >= st.lookRefresh then
+		st.lookRefresh = now + 0.2
+		local uid = model:GetAttribute("TargetUserId")
+		local plr = uid and PlayersSvc:GetPlayerByUserId(uid)
+		local hrp = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		st.lookPos = hrp and hrp.Position or nil
+		if not st.lookPos and now >= st.glanceAt then
+			st.glanceAt = now + 2 + math.random() * 3
+			st.glanceYaw = (math.random() - 0.5) * 1.0
+		end
+	end
+	local lyT, lpT = 0, 0
+	if st.lookPos then
+		local rel = root.CFrame:PointToObjectSpace(st.lookPos)
+		if rel.Magnitude < 60 then
+			lyT = math.clamp(math.atan2(-rel.X, -rel.Z), -0.9, 0.9)
+			lpT = math.clamp(math.atan2(rel.Y + 1, math.max(Vector3.new(rel.X, 0, rel.Z).Magnitude, 1)), -0.4, 0.4)
+		end
+	else
+		lyT = st.glanceYaw
+	end
+	stepSpring(st.lookYaw, lyT, 60, 9, dt)
+	stepSpring(st.lookPitch, lpT, 60, 9, dt)
+
+	-- ===== final body transform (pivot at the hips; legs stay planted) =====
+	local pitch = st.pitch.x + aLean
+	local B = CFrame.new(0, st.lift.x + aDip, aLunge + 0) * CFrame.new(st.pivot) * CFrame.Angles(pitch, st.yaw.x + aTwist, st.roll.x) * CFrame.new(-st.pivot)
+	local kick = st.kick.x
+
+	if st.flyer then
+		-- bats: asymmetric wing beat (fast down-stroke), hover bob, nose-down when travelling
+		local p = now * (13 + speed * 0.4) + st.seed
+		local flap = math.sin(p) + 0.3 * math.sin(2 * p + 0.6)
+		local hover = math.sin(now * 3.1 + st.seed) * 0.18 * s
+		B = CFrame.new(0, hover, 0) * CFrame.new(st.pivot) * CFrame.Angles(-math.clamp(speed * 0.02, 0, 0.3) + st.pitch.x, st.yaw.x, st.roll.x) * CFrame.new(-st.pivot)
+		for _, e in ipairs(rig.sh) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(0, 0, e.side * (0.9 + flap * 0.8)) end
+		for _, e in ipairs(rig.hip) do e.m.C0 = B * e.c0; e.m.Transform = CFrame.Angles(0.3, 0, 0) end
+	else
+		for _, e in ipairs(rig.sh) do
+			local walk = -e.side * sg * amp * 0.8 + math.sin(t * 1.8) * 0.05 * (1 - st.gaitW)
+			local raise = (e.side == 1) and aRaise or lRaise
+			local a = lerp(walk, raise, aW)
+			a = lerp(a, holdRaise, st.hold)
+			e.m.C0 = B * e.c0
+			e.m.Transform = CFrame.Angles(a, 0, e.side * (0.08 + kick + 0.15 * aW))
+		end
+		for _, e in ipairs(rig.hip) do
+			e.m.C0 = e.c0
+			e.m.Transform = CFrame.Angles(e.side * sg * amp, 0, 0)
+		end
+	end
+
+	-- quadrupeds trot: diagonal pairs move together
+	for _, e in ipairs(rig.quad) do
+		local off = ((e.front and e.side < 0) or (not e.front and e.side > 0)) and 0 or math.pi
+		e.m.C0 = e.c0
+		e.m.Transform = CFrame.Angles(math.sin(st.gait + off) * amp * 0.9, 0, 0)
+	end
+
+	for _, e in ipairs(rig.rigid) do e.m.C0 = B * e.c0 end
+	for _, e in ipairs(rig.neck) do
+		e.m.C0 = B * e.c0
+		-- the head stays more level than the body (stabilisation) and looks where it wants to
+		e.m.Transform = CFrame.Angles(-st.lookPitch.x + pitch * 0.5 + math.sin(t * 1.6) * 0.03, st.lookYaw.x + neckWobble - (st.yaw.x + aTwist) * 0.5, -st.roll.x * 0.5)
+	end
+	for _, e in ipairs(rig.tail) do
+		local wag = math.sin(now * 3.2 + st.seed) * (0.3 + speed * 0.015) - st.yawRate * 0.06
+		e.m.C0 = B * e.c0
+		e.m.Transform = CFrame.Angles(-pitch * 0.7, wag, wag * 0.25)
+	end
+	for _, e in ipairs(rig.sway) do
+		local d = e.m
+		local wv = math.sin(now * (d:GetAttribute("SwayF") or 1) + (d:GetAttribute("SwayPhase") or 0))
+		d.C0 = B * e.c0
+		d.Transform = CFrame.Angles((d:GetAttribute("SwayX") or 0) * wv, (d:GetAttribute("SwayY") or 0) * wv, (d:GetAttribute("SwayZ") or 0) * wv)
+	end
+end
+
+EA.newRig, EA.newSpring, EA.hurtImpulse, EA.startDeath, EA.animate = newRig, newSpring, hurtImpulse, startDeath, animateEnemy
+end
+
 local function setupEnemyOnce(model)
 	if enemyAnim[model] then
 		return true
@@ -1480,13 +1802,6 @@ local function setupEnemyOnce(model)
 	if not root or not hum then
 		return
 	end
-	local joints = {
-		RS = root:WaitForChild("RShoulder", 5), LS = root:WaitForChild("LShoulder", 5),
-		RH = root:WaitForChild("RHip", 5), LH = root:WaitForChild("LHip", 5),
-	}
-	if not (joints.RS and joints.LS and joints.RH and joints.LH) then
-		return
-	end
 	local hl = Instance.new("Highlight")
 	hl.FillColor = Color3.new(1, 1, 1)
 	hl.FillTransparency = 1
@@ -1494,15 +1809,21 @@ local function setupEnemyOnce(model)
 	hl.DepthMode = Enum.HighlightDepthMode.Occluded
 	hl.Parent = model
 
+	local sc = math.max(root.Size.Y / 2, 0.5)
 	local st = {
-		joints = joints, root = root, hum = hum, hl = hl,
-		phase = math.random() * 6, seed = math.random() * 10,
-		atkStart = -10, hurtStart = -10, lastHealth = hum.Health, dead = false, deadStart = 0,
+		root = root, hum = hum, hl = hl, rig = EA.newRig(), scale = sc,
+		pivot = Vector3.new(0, -root.Size.Y * 0.4, 0),
+		seed = math.random() * 10,
+		gait = math.random() * 6, gaitW = 0, fwd = 0, acc = 0, yawRate = 0, hold = 0,
+		pitch = EA.newSpring(), roll = EA.newSpring(), yaw = EA.newSpring(), lift = EA.newSpring(), kick = EA.newSpring(),
+		lookYaw = EA.newSpring(), lookPitch = EA.newSpring(), lookRefresh = 0, glanceAt = 0, glanceYaw = 0,
+		atkStart = -10, atkW = 0.22, heavy = false, hurtStart = -10, parryT = -10,
+		castStart = -10, castDur = 1, nextScan = 0, accDt = 0, tick = 0,
+		lastHealth = hum.Health, dead = false, deadStart = 0,
 		flyer = model.Name == "Bat",
 	}
 	enemyAnim[model] = st
 
-	st.castStart, st.castDur, st.sway, st.lastScan = -10, 1, {}, -10
 	model:GetAttributeChangedSignal("Cast"):Connect(function()
 		st.castStart = os.clock()
 		st.castDur = math.max(0.3, model:GetAttribute("CastDur") or 1)
@@ -1510,19 +1831,27 @@ local function setupEnemyOnce(model)
 	end)
 	model:GetAttributeChangedSignal("AtkT"):Connect(function()
 		st.atkStart = os.clock()
+		-- the server applies damage at AttackWindup; make the strike land on that exact moment
+		local w = (model:GetAttribute("AttackWindup") or 0) - (model:GetAttribute("AtkT") or 0)
+		st.atkW = (w > 0.05 and w < 1.2) and w or 0.22
+		st.heavy = model:GetAttribute("AttackPattern") == "Heavy"
 		Sfx.enemyAttack(model, st.root)
+	end)
+	model:GetAttributeChangedSignal("ParriedAt"):Connect(function()
+		st.parryT = os.clock()
+		EA.hurtImpulse(st, 1.3, 1)
 	end)
 	hum.HealthChanged:Connect(function(h)
 		if h < st.lastHealth and h > 0 then
-			st.hurtStart = os.clock()
+			local dmg = st.lastHealth - h
+			EA.hurtImpulse(st, math.clamp(dmg / math.max(hum.MaxHealth, 1) * 8, 0.5, 1.6), math.random() < 0.5 and -1 or 1)
 			Sfx.hit(model, st.root)
-			Fx.damage(st.root, st.lastHealth - h, st.hum.MaxHealth)
+			Fx.damage(st.root, dmg, st.hum.MaxHealth)
 		end
 		st.lastHealth = h
 	end)
 	hum.Died:Connect(function()
-		st.dead = true
-		st.deadStart = os.clock()
+		EA.startDeath(model, st, os.clock())
 		Sfx.death(model, st.root)
 	end)
 	return true
@@ -1558,115 +1887,28 @@ end)
 
 RunSvc.RenderStepped:Connect(function(dt)
 	local now = os.clock()
+	local cam = Workspace.CurrentCamera
+	local camPos = cam and cam.CFrame.Position
 	for model, st in pairs(enemyAnim) do
 		if not model.Parent then
 			enemyAnim[model] = nil
+		elseif not st.root.Parent then
+			enemyAnim[model] = nil
 		else
-			local vel = st.root.AssemblyLinearVelocity
-			local speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-			local amp = math.clamp(speed / 8, 0, 1)
-			st.phase += dt * (3 + speed * 0.9)
-			local swing = math.sin(st.phase) * 0.85 * amp
-			local idle = math.sin(now * 2 + st.seed) * 0.06
-
-			local rs, ls = -swing * 0.8 + idle, swing * 0.8 - idle
-			local rsz, lsz = 0.08, -0.08
-			local rh, lh = swing, -swing
-
-			if st.flyer then -- bats: arms are wings
-				local flap = math.sin(now * 16 + st.seed) * 0.8
-				rs, ls, rsz, lsz = 0, 0, 1.0 + flap, -(1.0 + flap)
-				rh, lh = 0.3, 0.3
-			end
-
-			-- attack: quick windup, hard strike, recover
-			local atk = (now - st.atkStart) / 0.55
-			if atk >= 0 and atk < 1 then
-				local u
-				if atk < 0.25 then
-					u = atk / 0.25
-					local e = 1 - (1 - u) * (1 - u)
-					rs = rs + (2.9 - rs) * e
-					ls = ls + (2.9 - ls) * e
-				elseif atk < 0.5 then
-					u = (atk - 0.25) / 0.25
-					local e = u * u
-					rs = 2.9 + (0.2 - 2.9) * e
-					ls = 2.9 + (0.2 - 2.9) * e
-				else
-					u = (atk - 0.5) / 0.5
-					local e = u * u * (3 - 2 * u)
-					rs = 0.2 + (rs - 0.2) * e
-					ls = 0.2 + (ls - 0.2) * e
+			local d = camPos and (camPos - st.root.Position).Magnitude or 0
+			st.accDt += dt
+			st.tick += 1
+			-- level of detail: full rate near the camera, half rate mid-range, frozen far away
+			if d < 280 and (d < 110 or st.tick % 2 == 0 or st.dead) then
+				local step = math.min(st.accDt, 1 / 20)
+				st.accDt = 0
+				local ok, err = pcall(EA.animate, model, st, step, now)
+				if not ok and not st.warned then
+					st.warned = true
+					warn("[Ascension] enemy animation error: " .. tostring(err))
 				end
-				rsz, lsz = 0, 0
-			end
-
-			-- special move: arms rise while charging, then slam down
-			local cd = (now - st.castStart) / st.castDur
-			if cd >= 0 and cd < 1.35 then
-				if cd < 1 then
-					local e = 1 - (1 - cd) * (1 - cd)
-					local shiver = math.sin(now * 40) * 0.05 * e
-					rs = rs + (3.0 + shiver - rs) * e
-					ls = ls + (3.0 - shiver - ls) * e
-					rsz, lsz = 0.2 * e, -0.2 * e
-				else
-					local u = math.clamp((cd - 1) / 0.35, 0, 1)
-					local e = u * u * (3 - 2 * u)
-					rs = 0.1 + (rs - 0.1) * e
-					ls = 0.1 + (ls - 0.1) * e
-					rsz, lsz = 0.2 * (1 - e), -0.2 * (1 - e)
-					if cd < 1.12 then rs, ls = 0.1, 0.1 end
-				end
-			end
-
-			-- hurt: arms fly out, white flash
-			local hurt = (now - st.hurtStart) / 0.28
-			if hurt >= 0 and hurt < 1 then
-				local k = 1 - hurt
-				rsz = rsz + 1.3 * k
-				lsz = lsz - 1.3 * k
-				rs = rs - 0.6 * k
-				ls = ls - 0.6 * k
-				st.hl.FillTransparency = 1 - 0.75 * k
-			else
-				st.hl.FillTransparency = 1
-			end
-
-			if st.dead then
-				local k = math.clamp((now - st.deadStart) / 1.2, 0, 1)
-				rs, ls = -0.4 * k, -0.4 * k
-				rsz, lsz = 1.4 * k, -1.4 * k
-				rh, lh = 0, 0
-				for _, p in ipairs(model:GetChildren()) do
-					if p:IsA("BasePart") then
-						p.Transparency = k
-					end
-				end
-				st.hl.FillTransparency = 1
-			end
-
-			st.joints.RS.Transform = CFrame.Angles(rs, 0, rsz)
-			st.joints.LS.Transform = CFrame.Angles(ls, 0, lsz)
-			st.joints.RH.Transform = CFrame.Angles(rh, 0, 0)
-			st.joints.LH.Transform = CFrame.Angles(lh, 0, 0)
-
-			-- wings, tails and other swaying parts (they appear as the model streams in, so rescan now and then)
-			if now - st.lastScan > 1.5 then
-				st.lastScan = now
-				st.sway = {}
-				for _, d in ipairs(model:GetDescendants()) do
-					if d:IsA("Motor6D") and d:GetAttribute("SwayF") then
-						table.insert(st.sway, d)
-					end
-				end
-			end
-			for _, d in ipairs(st.sway) do
-				if d.Parent then
-					local w = math.sin(now * (d:GetAttribute("SwayF") or 1) + (d:GetAttribute("SwayPhase") or 0))
-					d.Transform = CFrame.Angles((d:GetAttribute("SwayX") or 0) * w, (d:GetAttribute("SwayY") or 0) * w, (d:GetAttribute("SwayZ") or 0) * w)
-				end
+			elseif d >= 280 then
+				st.accDt = 0
 			end
 		end
 	end
@@ -2097,7 +2339,7 @@ function Sfx.attack(char, fxType, weaponId)
 		Sfx.play("heavy", { part = hrp, vol = v })
 		Sfx.play("thud", { part = hrp, vol = v, delay = 0.22 })
 	elseif fxType == "Ranged" then
-		Sfx.play("bow", { part = hrp, vol = v, delay = 0.1 })
+		Sfx.play("bow", { part = hrp, vol = v, delay = 0.3 }) -- on the release (PlayerBowFX looses at 0.30s)
 	elseif fxType == "Magic" then
 		Sfx.play("cast", { part = hrp, vol = v, delay = 0.15 })
 		Sfx.play("flash", { part = hrp, vol = v, delay = 0.25 })
