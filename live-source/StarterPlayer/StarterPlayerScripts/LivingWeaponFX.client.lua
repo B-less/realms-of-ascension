@@ -20,62 +20,160 @@ local close
 local function ease(x)
  x=math.clamp(x,0,1);return x*x*(3-2*x)
 end
-local function resetPose()
- for _,item in pairs(poseJoints) do
-  if item.joint and item.joint.Parent then item.joint.Transform=CFrame.identity end
- end
- table.clear(poseJoints)
-end
+local resetPose
 local function findJoint(char,name)
  local obj=char:FindFirstChild(name,true)
  return obj and (obj:IsA("AnimationConstraint") or obj:IsA("Motor6D")) and obj or nil
 end
+-- ===== Human inspection pose: keyframes -> Hermite spline (continuous velocity, so no robotic stops) =====
+-- Sequence: glance down at the hand, lift, present, sight down the blade, check the edge with the off-hand,
+-- wrist flip and catch, settle. Rare weapons add a crouch, a rise with the blade overhead and an exhale.
+-- Layered on top: breathing, hand tremor, weight shift, and the head tracking the blade with a spring.
+local FIELDS={"rs","re","rw","ls","le","lw","w","n"}
+local SCAL={th=0,sh=0,ex=2.3,ey=2.0,ez=-6,fw=.1,fov=62,ga=.5,gw=.4}
+local NAMES={}
+for _,f in ipairs(FIELDS) do for i=1,3 do NAMES[#NAMES+1]=f..i end end
+for name in pairs(SCAL) do NAMES[#NAMES+1]=name end
+local function mk(t,T)
+ local k={t=t}
+ for _,f in ipairs(FIELDS) do local a=T[f] or {};k[f.."1"]=a[1] or 0;k[f.."2"]=a[2] or 0;k[f.."3"]=a[3] or 0 end
+ for name,d in pairs(SCAL) do k[name]=T[name] or d end
+ if T.cam then k.ex,k.ey,k.ez,k.fw,k.fov=T.cam[1],T.cam[2],T.cam[3],T.cam[4],T.cam[5] end
+ return k
+end
+local BASE_KEYS={
+ mk(0,{cam={2.3,2.1,-6.3,.05,64}}),
+ mk(.5,{rs={.45,.1,-.15},re={.5},rw={.1},w={-.03,.06,0},n={.12,-.12,0},th=.05,sh=.4,ga=.1,gw=.7,cam={2.2,2.0,-5.6,.2,60}}),
+ mk(1.3,{rs={1.2,.2,-.3},re={1.0},rw={.3,0,.25},ls={.5,-.1,.2},le={.4},w={-.08,.14,0},n={.2,-.1,0},th=.1,sh=.2,ga=.5,gw=.8,cam={1.9,1.8,-4.6,.5,56}}),
+ mk(2.1,{rs={1.62,.12,-.18},re={.25},rw={.08,0,.1},ls={.7,-.2,.3},le={.9},w={.04,-.1,0},th=.14,sh=-.2,ga=1,gw=.9,cam={1.1,1.7,-3.6,.8,50}}),
+ mk(3.0,{rs={1.1,.35,-.45},re={1.35},rw={.45,0,-.55},ls={1.0,-.5,.65},le={1.6},lw={.25},w={-.14,-.28,0},th=.12,sh=0,ga=.35,gw=.9,cam={.8,1.9,-2.7,.9,46}}),
+ mk(3.8,{rs={1.35,.1,-.3},re={.95},rw={.2},ls={.35,0,.15},le={.3},w={-.06,.04,0},th=.08,sh=.2,ga=.2,gw=.7,cam={2.1,1.8,-4.4,.35,56}}),
+ mk(4.5,{rs={1.0,.15,-.2},re={.9},rw={.15},ls={.2},w={-.05,.05,0},th=.05,sh=.3,ga=.2,gw=.4,cam={2.3,2.0,-5.6,.1,60}}),
+ mk(5.4,{cam={2.3,2.1,-6.2,.05,64},gw=.2}),
+}
+local RARE_KEYS={
+ BASE_KEYS[1],BASE_KEYS[2],BASE_KEYS[3],BASE_KEYS[4],BASE_KEYS[5],
+ mk(4.0,{rs={.9,.2,-.4},re={1.6},ls={.9,0,.4},le={1.5},w={-.2,0,0},th=.5,sh=0,ga=.6,gw=.8,cam={1.6,.5,-4.2,.6,52}}),
+ mk(4.9,{rs={2.75,.1,-.15},re={.2},rw={.2},ls={.5,0,1.0},le={.3},w={.38,0,0},th=-.02,sh=0,ga=1,gw=1,cam={1.2,.35,-5.2,.7,50}}),
+ mk(5.7,{rs={2.85,.1,-.15},re={.15},rw={.2},ls={.55,0,1.1},le={.25},w={.46,0,0},th=-.03,sh=0,ga=1,gw=1,cam={1.0,.2,-5.6,.8,48}}),
+ mk(6.3,{rs={1.3,.1,-.3},re={.9},ls={.3},w={-.12,0,0},th=.14,sh=.2,ga=.4,gw=.5,cam={2.0,1.9,-5.2,.3,58}}),
+ mk(7.4,{cam={2.3,2.1,-6.2,.05,64},gw=.2}),
+}
+local function sample(keys,t)
+ local n=#keys;local i=1
+ while i<n-1 and t>=keys[i+1].t do i+=1 end
+ local k0,k1,km,kp=keys[i],keys[i+1],keys[i-1],keys[i+2]
+ local dt=k1.t-k0.t
+ local s=math.clamp((t-k0.t)/dt,0,1);local s2=s*s;local s3=s2*s
+ local h00,h10,h01,h11=2*s3-3*s2+1,s3-2*s2+s,-2*s3+3*s2,s3-s2
+ local out={}
+ for _,name in ipairs(NAMES) do
+  local p0,p1=k0[name],k1[name]
+  local m0=km and (p1-km[name])/(k1.t-km.t) or 0
+  local m1=kp and (kp[name]-p0)/(kp.t-k0.t) or 0
+  out[name]=h00*p0+h10*dt*m0+h01*p1+h11*dt*m1
+ end
+ return out
+end
+local function springStep(st,key,target,dt,w)
+ local x,v=st[key] or 0,st[key.."v"] or 0
+ v+=(w*w*(target-x)-2*w*v)*dt
+ st[key]=x+v*dt;st[key.."v"]=v
+end
+local JOINTS={"RightShoulder","RightElbow","RightWrist","LeftShoulder","LeftElbow","LeftWrist","Waist","Neck","RightHip","LeftHip","RightKnee","LeftKnee","Root"}
+local function applyOffset(item,offset)
+ local j=item.joint
+ local cur=j.Transform
+ local base=cur
+ if item.last and cur==item.last then base=item.base end -- we wrote it and nobody refreshed it: do not compound
+ item.base=base
+ local out=base*offset
+ item.last=out
+ j.Transform=out
+end
+resetPose=function()
+ for _,item in pairs(poseJoints) do
+  if item.joint and item.joint.Parent and item.last and item.joint.Transform==item.last then item.joint.Transform=item.base end
+ end
+ table.clear(poseJoints)
+end
 local function poseInspect(dt)
  if not inspect then return end
+ dt=math.clamp(dt,0,.05)
  local char=player.Character
  local hum=char and char:FindFirstChildOfClass("Humanoid")
  local held=char and char:FindFirstChild("HeldWeapon")
  if not hum or hum.Health<=0 or hum.MoveDirection.Magnitude>.15 or hum.Sit or player:GetAttribute("ShadowRiftActive") or held~=inspect.model then
   if close then close() end;return
  end
+ local st=hum:GetState()
+ if hum.Health<(inspect.hp or hum.Health)-.5 or st==Enum.HumanoidStateType.Freefall or st==Enum.HumanoidStateType.Jumping or st==Enum.HumanoidStateType.Flying then
+  if close then close() end;return -- a person stops admiring a sword when they get hit or leave the ground
+ end
+ inspect.hp=math.max(inspect.hp or 0,hum.Health)
  if not next(poseJoints) then
-  for _,name in ipairs({"RightShoulder","RightElbow","RightWrist","LeftShoulder","LeftElbow","Waist","Neck"}) do
+  for _,name in ipairs(JOINTS) do
    local j=findJoint(char,name)
    if j then poseJoints[name]={joint=j} end
   end
  end
  local t=os.clock()-inspect.start
  if t>=inspect.duration then if close then close() end;return end
- local profile=choreography[inspect.family] or choreography.Radiant
- local up=ease(t/.55)*(1-ease((t-(inspect.duration-.55))/.5))
- local examine=ease((t-.65)/.6)
- local flourish=ease((t-1.8)/.35)*(1-ease((t-3.15)/.45))
- local rare=inspect.rare and ease((t-3.35)/.65)*(1-ease((t-5.9)/.65)) or 0
- local pulse=math.sin(t*4*math.abs(profile.speed))
- local wristRoll=(math.pi*2*ease((t-2.05)/.95))*flourish
- local motions={
-  RightShoulder=CFrame.Angles(1.08*up+.15*pulse*examine,.22*math.sin(t*1.4)*up,-.30*up-.18*flourish),
-  RightElbow=CFrame.Angles(.74*up+.22*math.sin(t*1.35)*examine,.08*pulse,-.12*flourish),
-  RightWrist=CFrame.Angles(.24*up+.26*math.sin(t*2.1)*examine,.18*math.sin(t*profile.speed),wristRoll+.28*rare*math.sin(t*8)),
-  LeftShoulder=CFrame.Angles(.52*up+.3*rare,.2*up,.28*up),
-  LeftElbow=CFrame.Angles(.42*up+.18*rare,0,.08*math.sin(t*1.2)),
-  Waist=CFrame.Angles(-.11*up,.15*math.sin(t*.9)*up+.3*rare,-.09*up),
-  Neck=CFrame.Angles(.08*up,-.10*math.sin(t*.95),.045*up),
+ local s=sample(inspect.rare and RARE_KEYS or BASE_KEYS,t)
+ inspect.cam={ex=s.ex,ey=s.ey,ez=s.ez,fw=s.fw,fov=s.fov}
+ local blend=ease(t/.3)*(1-ease((t-(inspect.duration-.6))/.55))
+ local breath=math.sin(t*1.8)
+ local function nz(f,seed) return math.noise(t*f,seed,0) end
+ -- stance: knees and hips share the load, weight rolls toward one foot
+ local thR,thL=s.th*(1-.45*s.sh),s.th*(1+.45*s.sh)
+ local drop=2.2*(1-math.cos((thR+thL)*.5))
+ -- head tracks the blade (spring), the way eyes lead and the neck follows
+ local head=char:FindFirstChild("Head");local torso=char:FindFirstChild("UpperTorso")
+ local hs=inspect.head or {};inspect.head=hs
+ local yawT,pitT=0,0
+ if head and torso and inspect.handle.Parent then
+  local length=inspect.blade.Size.Y
+  local pos=inspect.handle.CFrame*CFrame.new(0,0,-.8-length*math.clamp(s.ga,0,1))
+  local d=torso.CFrame:VectorToObjectSpace(pos.Position-head.Position)
+  yawT=math.clamp(math.atan2(-d.X,-d.Z),-.9,.9)*.8*s.gw+.04*nz(1.7,11)
+  pitT=math.clamp(math.atan2(d.Y,math.sqrt(d.X*d.X+d.Z*d.Z)),-.6,.6)*.8*s.gw+.03*nz(1.3,12)
+ end
+ springStep(hs,"yaw",yawT,dt,10);springStep(hs,"pit",pitT,dt,8)
+ local roll=inspect.rare and 0 or math.pi*2*ease((t-3.65)/.55)
+ local M={
+  RightShoulder=CFrame.Angles(s.rs1+.02*nz(1.1,1),s.rs2+.015*nz(.9,2),s.rs3),
+  RightElbow=CFrame.Angles(s.re1+.02*nz(1.3,3),s.re2,s.re3),
+  RightWrist=CFrame.Angles(s.rw1+.025*nz(1.9,4),s.rw2,s.rw3+roll),
+  LeftShoulder=CFrame.Angles(s.ls1,s.ls2,s.ls3+.01*breath),
+  LeftElbow=CFrame.Angles(s.le1,s.le2,s.le3),
+  LeftWrist=CFrame.Angles(s.lw1,s.lw2,s.lw3),
+  Waist=CFrame.Angles(s.w1+.014*breath,s.w2,s.w3+.03*s.sh),
+  Neck=CFrame.Angles(s.n1+hs.pit,s.n2+hs.yaw,s.n3),
+  RightHip=CFrame.Angles(thR,0,0),LeftHip=CFrame.Angles(thL,0,0),
+  RightKnee=CFrame.Angles(-2*thR,0,0),LeftKnee=CFrame.Angles(-2*thL,0,0),
+  Root=CFrame.new(0,-drop+.012*breath,0),
  }
- local blend=ease(t/.28)*(1-ease((t-(inspect.duration-.65))/.55))
  for name,item in pairs(poseJoints)do
   if item.joint.Parent then
-   -- Animator refreshes Transform before PreSimulation; layer inspection without modifying C0 or rig attachments.
-   local offset=CFrame.identity:Lerp(motions[name] or CFrame.identity,blend)
-   item.joint.Transform=item.joint.Transform*offset
+   applyOffset(item,CFrame.identity:Lerp(M[name] or CFrame.identity,blend))
   end
  end
- inspect.phase=(rare>.4 and "ASCENSION") or (flourish>.5 and "FLIP") or (t<.7 and "DRAW") or (t<1.9 and "EXAMINE") or "RETURN"
+ -- a glint runs along the edge when the blade is checked (and at the tip on the awakening)
+ local g=inspect.glint
+ if g and inspect.handle.Parent then
+  local u,u2=(t-2.55)/.9,inspect.rare and (t-5.4)/.5 or -1
+  local vis,along=0,0
+  if u>0 and u<1 then along=u;vis=math.sin(u*math.pi) end
+  if u2>0 and u2<1 then along=1;vis=math.max(vis,math.sin(u2*math.pi)) end
+  g.CFrame=inspect.handle.CFrame*CFrame.new(0,.12,-.8-inspect.blade.Size.Y*along)
+  g.Transparency=1-vis*.9;g.Size=Vector3.one*(.12+.3*vis)
+ end
+ inspect.phase=(t<.5 and "GLANCE") or (t<1.6 and "PRESENT") or (t<2.6 and "SIGHT") or (t<3.6 and "EDGE") or (inspect.rare and t>=4 and t<6.3 and "ASCENSION") or (t<4.5 and "FLIP") or "RETURN"
 end
 
 local gui=Instance.new("ScreenGui");gui.Name="WeaponInspection";gui.ResetOnSpawn=false;gui.IgnoreGuiInset=true;gui.Enabled=false;gui.Parent=player:WaitForChild("PlayerGui")
 local title=Instance.new("TextLabel");title.Name="CinematicTitle";title.Size=UDim2.new(.64,0,0,32);title.Position=UDim2.new(.18,0,.07,0);title.BackgroundTransparency=1;title.Font=Enum.Font.GothamBold;title.TextColor3=Color3.new(1,1,1);title.TextScaled=false;title.TextSize=22;title.TextStrokeTransparency=.55;title.Parent=gui
-local hint=Instance.new("TextButton");hint.Name="InspectionCancel";hint.Size=UDim2.new(.46,0,0,30);hint.Position=UDim2.new(.27,0,.88,0);hint.BackgroundTransparency=.35;hint.BackgroundColor3=Color3.fromRGB(17,19,32);hint.Text="T / TAP TO CLOSE  |  MOVE TO CANCEL";hint.Font=Enum.Font.GothamBold;hint.TextColor3=Color3.fromRGB(230,231,246);hint.TextScaled=false;hint.TextSize=14;hint.Parent=gui
+local hint=Instance.new("TextButton");hint.Name="InspectionCancel";hint.Size=UDim2.new(.46,0,0,30);hint.Position=UDim2.new(.27,0,.88,0);hint.BackgroundTransparency=.35;hint.BackgroundColor3=Color3.fromRGB(17,19,32);hint.Text="T / TAP TO PUT AWAY  |  MOVE TO CANCEL";hint.Font=Enum.Font.GothamBold;hint.TextColor3=Color3.fromRGB(230,231,246);hint.TextScaled=false;hint.TextSize=14;hint.Parent=gui
 local hintCorner=Instance.new("UICorner");hintCorner.CornerRadius=UDim.new(0,10);hintCorner.Parent=hint
 local line=Instance.new("Frame");line.Name="InspectionProgress";line.Size=UDim2.fromScale(0,.003);line.Position=UDim2.fromScale(0,.97);line.BackgroundColor3=Color3.new(1,1,1);line.BorderSizePixel=0;line.Parent=gui
 close=function()
@@ -141,11 +239,11 @@ local function openInspect()
  inspect={
   model=m,handle=h,blade=b,root=root,humanoid=hum,folder=folder,orbs=points,
   attachment=attachment,light=light,highlight=highlight,color=col,family=family,rare=rare,
-  start=os.clock(),duration=rare and 6.7 or 4.5,camera=camera,
+  start=os.clock(),duration=rare and 7.4 or 5.4,hp=hum.Health,glint=makePart(folder,Color3.new(1,1,1),Vector3.one*.12),camera=camera,
   oldType=camera and camera.CameraType,oldSubject=camera and camera.CameraSubject,
   oldFOV=camera and camera.FieldOfView,
  }
- title.Text=string.upper(family)..(rare and "  /  ASCENDED WEAPON AWAKENING" or "  /  LIVE SWORD INSPECTION")
+ title.Text=string.upper(family)..(rare and "  /  ASCENDED WEAPON AWAKENING" or "  /  EXAMINING THE BLADE")
  title.TextColor3=col;line.BackgroundColor3=col;line.Size=UDim2.new(0,0,.003,0)
  gui.Enabled=true
  inspect.hiddenGuis={}
@@ -159,7 +257,7 @@ end
 CAS:BindAction("InspectLivingWeapon",function(_,state) if state==Enum.UserInputState.Begin then openInspect() end return Enum.ContextActionResult.Sink end,true,Enum.KeyCode.T,Enum.KeyCode.ButtonR3)
 CAS:SetTitle("InspectLivingWeapon","Inspect");CAS:SetPosition("InspectLivingWeapon",UDim2.new(1,-105,1,-245))
 player.CharacterRemoving:Connect(close);Players.PlayerRemoving:Connect(cleanup)
-Run.PreSimulation:Connect(poseInspect)
+Run:BindToRenderStep("LivingWeaponInspectPose",Enum.RenderPriority.Character.Value+5,poseInspect)
 local UIS=game:GetService("UserInputService")
 UIS.InputBegan:Connect(function(input,processed)
  if inspect and not processed and (input.UserInputType==Enum.UserInputType.MouseButton1 or input.KeyCode==Enum.KeyCode.V or input.KeyCode==Enum.KeyCode.Q or input.KeyCode==Enum.KeyCode.F or input.KeyCode==Enum.KeyCode.R or input.KeyCode==Enum.KeyCode.E or input.KeyCode==Enum.KeyCode.Z) then close() end
@@ -223,14 +321,21 @@ Run.Heartbeat:Connect(function(dt)
    line.Size=UDim2.new(ease(t/state.duration),0,0,3)
    if state.camera and state.camera.Parent and state.root.Parent then
     local rootCF=state.root.CFrame
-    local eye=rootCF:PointToWorldSpace(Vector3.new(2.25+.6*math.sin(t*.75)+rare*math.sin(t*1.3),2.2,-6.1+rare*1.1))
-    local focal=state.root.Position+Vector3.new(0,1.4,0)
+    local c=state.cam or {ex=2.25,ey=2.2,ez=-6.1,fw=.1,fov=62}
+    local cdt=math.clamp(now-(state.lastCam or now-.03),.001,.1);state.lastCam=now
+    local sway=Vector3.new(math.noise(t*.5,3,0),math.noise(t*.45,5,0)*.6,math.noise(t*.4,7,0))*(.12+.2*rare)
+    local eye=rootCF:PointToWorldSpace(Vector3.new(c.ex,c.ey,c.ez))+sway
+    local chest=state.root.Position+Vector3.new(0,1.4,0)
+    local wmid=(base*CFrame.new(0,0,-.8-length*.55)).Position
+    local aim=chest:Lerp(wmid,math.clamp(c.fw,0,1))
+    state.focus=(state.focus or aim):Lerp(aim,math.clamp(cdt*6,0,1))
+    local focal=state.focus
     local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character,state.folder}
-    local hit=workspace:Raycast(focal,eye-focal,params)
-    if hit then eye=hit.Position+(focal-hit.Position).Unit*.5 end
+    local hit=workspace:Raycast(chest,eye-chest,params)
+    if hit then eye=hit.Position+(chest-hit.Position).Unit*.5 end
     local desired=CFrame.lookAt(eye,focal)
-    state.camera.CFrame=state.camera.CFrame:Lerp(desired,math.clamp(dt*7,0,1))
-    state.camera.FieldOfView=(state.oldFOV or 70)+(60-(state.oldFOV or 70))*ease(t/.5)+rare*4
+    state.camera.CFrame=state.camera.CFrame:Lerp(desired,math.clamp(cdt*7,0,1))
+    state.camera.FieldOfView+=(c.fov-state.camera.FieldOfView)*math.clamp(cdt*5,0,1)
    end
   end
 end)
