@@ -31,6 +31,25 @@ local function fxPart(name, shape, size, cf, color, transp)
 	return p
 end
 
+-- ellipsoid made from a block + sphere mesh, so it can be squashed or stretched (a Ball part is always round)
+local function blob(name, scale, cf, color, transp, material)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = false, false, false, false
+	p.Material = material or Enum.Material.Neon
+	p.Color = color
+	p.Size = Vector3.one
+	p.CFrame = cf
+	p.Transparency = transp or 0
+	local m = Instance.new("SpecialMesh")
+	m.MeshType = Enum.MeshType.Sphere
+	m.Scale = scale
+	m.Parent = p
+	p.Parent = fxFolder
+	return p, m
+end
+
 -- ===== camera kick: a damped spring on Humanoid.CameraOffset (plays nicely with any camera script) =====
 local kick = { x = 0, y = 0, vx = 0, vy = 0 }
 local function addKick(strength)
@@ -73,13 +92,35 @@ local function impact(pos, finisher)
 		{ Size = Vector3.one * size, Transparency = 1 }):Play()
 	Debris:AddItem(flash, 0.2)
 
-	-- shockwave faces the hit: a thin disc that expands quickly and slows
-	local wave = fxPart("Shock", Enum.PartType.Cylinder, Vector3.new(0.12, 0.8, 0.8),
-		CFrame.lookAt(pos, pos + away) * CFrame.Angles(0, math.pi / 2, 0), hot, 0.15)
+	-- volumetric shockwave: an expanding glass dome plus a squashed lens that sweeps out along the hit direction
+	local faceCF = CFrame.lookAt(pos, pos + away)
 	local r = finisher and 11 or 6.5
-	TweenService:Create(wave, TweenInfo.new(finisher and 0.34 or 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
-		{ Size = Vector3.new(0.04, r, r), Transparency = 1 }):Play()
-	Debris:AddItem(wave, 0.4)
+	local tShock = finisher and 0.34 or 0.24
+	local dome = fxPart("ShockDome", Enum.PartType.Ball, Vector3.one * 0.8, CFrame.new(pos), hot, 0.45)
+	dome.Material = Enum.Material.ForceField
+	TweenService:Create(dome, TweenInfo.new(tShock, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+		{ Size = Vector3.one * r * 0.9, Transparency = 1 }):Play()
+	Debris:AddItem(dome, tShock + 0.05)
+	local lens, lensMesh = blob("ShockLens", Vector3.new(0.8, 0.8, 0.16), faceCF, hot, 0.2)
+	TweenService:Create(lensMesh, TweenInfo.new(tShock, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+		{ Scale = Vector3.new(r, r, 0.05) }):Play()
+	TweenService:Create(lens, TweenInfo.new(tShock, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }):Play()
+	Debris:AddItem(lens, tShock + 0.05)
+
+	-- radial crystal spikes: thin shards fly out in a cone around the hit direction and shorten as they go
+	if not low then
+		for i = 1, finisher and 10 or 6 do
+			local spread = finisher and 0.95 or 0.7
+			local dir = (away + Vector3.new((math.random() - 0.5) * 2 * spread, (math.random() - 0.3) * spread, (math.random() - 0.5) * 2 * spread)).Unit
+			local len = (finisher and 2.6 or 1.7) * (0.7 + math.random() * 0.6)
+			local sh = fxPart("Spike", Enum.PartType.Block, Vector3.new(0.12, 0.12, len), CFrame.lookAt(pos + dir * (len * 0.5), pos + dir * len), hot, 0.1)
+			local dist = (finisher and 6 or 4) * (0.7 + math.random() * 0.6)
+			local goal = CFrame.lookAt(pos + dir * (dist + len * 0.15), pos + dir * (dist + len))
+			TweenService:Create(sh, TweenInfo.new(0.22 + math.random() * 0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ CFrame = goal, Size = Vector3.new(0.03, 0.03, 0.15), Transparency = 1 }):Play()
+			Debris:AddItem(sh, 0.4)
+		end
+	end
 
 	-- sparks: sprayed along the hit direction, stretched along their velocity, falling under gravity
 	local holder = fxPart("Sparks", Enum.PartType.Block, Vector3.one * 0.2, CFrame.lookAt(pos, pos + away + Vector3.new(0, 0.35, 0)), hot, 1)
@@ -121,9 +162,15 @@ local function impact(pos, finisher)
 	end
 
 	if finisher then
-		local ring = fxPart("GroundRing", Enum.PartType.Cylinder, Vector3.new(0.1, 1, 1), CFrame.new(pos - Vector3.new(0, 2.4, 0)) * CFrame.Angles(0, 0, math.pi / 2), hot, 0.2)
-		TweenService:Create(ring, TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), { Size = Vector3.new(0.05, 20, 20), Transparency = 1 }):Play()
+		local gpos = pos - Vector3.new(0, 2.4, 0)
+		local ring, ringMesh = blob("GroundRing", Vector3.new(1, 0.25, 1), CFrame.new(gpos), hot, 0.25)
+		TweenService:Create(ringMesh, TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), { Scale = Vector3.new(20, 0.7, 20) }):Play()
+		TweenService:Create(ring, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }):Play()
 		Debris:AddItem(ring, 0.55)
+		local dust, dustMesh = blob("GroundDust", Vector3.new(1.5, 0.8, 1.5), CFrame.new(gpos + Vector3.new(0, 0.3, 0)), Color3.fromRGB(150, 130, 110), 0.55, Enum.Material.SmoothPlastic)
+		TweenService:Create(dustMesh, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = Vector3.new(11, 3.2, 11) }):Play()
+		TweenService:Create(dust, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }):Play()
+		Debris:AddItem(dust, 0.75)
 		local cc = Instance.new("ColorCorrectionEffect")
 		cc.Name = "ImpactFlash"
 		cc.Brightness, cc.Contrast, cc.Saturation = 0.2, 0.15, -0.15
